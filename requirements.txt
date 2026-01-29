@@ -1,0 +1,10 @@
+# Compresor de Archivos con IA - Dependencias
+Pillow>=10.0.0
+
+# Nota: Pillow es la única dependencia externa necesaria
+# Todos los demás módulos son parte de la librería estándar de Python:
+# - tkinter (interfaz gráfica)
+# - zipfile (compresión ZIP)
+# - threading (operaciones en segundo plano)
+# - os, pathlib (manejo de rutas)
+# - io (manejo de datos en memoria)

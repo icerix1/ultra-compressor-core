@@ -1,0 +1,29 @@
+[package]
+name = "ultra_core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+brotli = "3"
+bzip2 = "0.4"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+hmac = "0.12"
+hex = "0.4"
+libdeflater = "0.7"
+serde_json = "1"
+sha2 = "0.10"
+walkdir = "2"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+xz2 = "0.1"
+zip = "7"
+zstd = "0.13"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
