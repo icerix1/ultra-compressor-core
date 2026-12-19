@@ -1,7 +1,11 @@
 # Ultra Compresor — versión para celular
 
-Versión móvil de *Compresor Ultra-IA*. Es una **app web instalable (PWA)**: funciona en Android y iPhone
-desde el navegador, se puede "Instalar" en la pantalla de inicio y sigue funcionando sin conexión.
+Versión móvil de *Compresor Ultra-IA*. Esta carpeta es la interfaz y los compresores; se usa de dos formas:
+
+- **App Android (APK)**: ver `../android/`, que la empaqueta como app nativa.
+- **App web instalable (PWA)**: funciona en Android y iPhone desde el navegador, se puede "Instalar" en la
+  pantalla de inicio y sigue funcionando sin conexión.
+
 **Todo se procesa en el teléfono: ningún archivo se sube a internet.**
 
 ## Qué trae (y de dónde viene en la app de escritorio)

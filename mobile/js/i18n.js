@@ -1,7 +1,7 @@
 // Idiomas: los textos se escriben en español y se traducen con esta tabla (igual que la app de escritorio)
 const EN = {
   'Comprimir': 'Compress', 'Recientes': 'Recent', 'Reconvertir': 'Convert back', 'Reproductor': 'Player', 'Lector': 'Reader',
-  'Instalar': 'Install', 'Tema': 'Theme', 'Claro': 'Light', 'Oscuro': 'Dark', 'Retro': 'Retro',
+  'Instalar': 'Install', 'No se pudo abrir el archivo compartido': 'Could not open the shared file', 'Tema': 'Theme', 'Claro': 'Light', 'Oscuro': 'Dark', 'Retro': 'Retro',
   'Fotos y videos': 'Photos & videos', 'Archivos': 'Files',
   'Fotos, videos, audio, PDF, Word, Excel, ZIP… Todo se procesa en tu teléfono: nada se sube a internet.': 'Photos, videos, audio, PDF, Word, Excel, ZIP… Everything is processed on your phone: nothing is uploaded.',
   'Opciones por tipo': 'Options by type', 'Nivel': 'Level', 'Alta calidad': 'High quality', 'Equilibrado': 'Balanced', 'Máxima compresión': 'Max compression',
@@ -15,7 +15,7 @@ const EN = {
   'Otros archivos': 'Other files', 'ZIP (se abre en cualquier lado)': 'ZIP (opens anywhere)', '.ultra (compatible con la app de escritorio)': '.ultra (compatible with the desktop app)',
   'Al terminar, juntar todo en un solo ZIP': 'When done, bundle everything into one ZIP',
   'Pendiente': 'Pending', 'Comprimiendo…': 'Compressing…', 'Error': 'Error', 'Quitar': 'Remove', 'Guardar': 'Save', 'Compartir': 'Share',
-  'No se pudo compartir': 'Could not share', 'Ahorro total': 'Total saved', 'archivo(s)': 'file(s)', 'Todavía no agregaste archivos.': 'No files added yet.',
+  'No se pudo compartir': 'Could not share', 'Guardado en Descargas/UltraCompresor': 'Saved to Downloads/UltraCompresor', 'No se pudo guardar el archivo': 'Could not save the file', 'Ahorro total': 'Total saved', 'archivo(s)': 'file(s)', 'Todavía no agregaste archivos.': 'No files added yet.',
   'Se detiene al terminar el archivo actual': 'Stops after the current file', 'Cancelar': 'Cancel', 'Guardar todo': 'Save all', 'Limpiar': 'Clear',
   'Armando ZIP…': 'Building ZIP…', '¡Listo!': 'Done!',
   'Ya es .ultra': 'Already .ultra', 'Ya estaba optimizado': 'Already optimized',

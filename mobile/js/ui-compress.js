@@ -1,5 +1,5 @@
 // Pestaña "Comprimir": cola de archivos, opciones por tipo y resultados
-import { h, fmtSize, kindOf, KIND_ICON, saveBlob, shareBlob, canShareFiles, pickFiles, toast } from './util.js';
+import { h, fmtSize, kindOf, KIND_ICON, saveBlob, shareBlob, canShareFiles, pickFiles, toast, native } from './util.js';
 import { prefs, savePrefs, recentsAdd } from './store.js';
 import { t } from './i18n.js';
 import { compressFile, zipMany } from './compress.js';
@@ -124,9 +124,9 @@ async function saveAll() {
   if (prefs.bundleZip || done.length > 6) {
     toast(t('Armando ZIP…'));
     const blob = await zipMany(done.map((q) => ({ name: q.result.name, blob: q.result.blob })));
-    saveBlob(blob, `ultra-compresor-${new Date().toISOString().slice(0, 10)}.zip`);
+    await saveBlob(blob, `ultra-compresor-${new Date().toISOString().slice(0, 10)}.zip`);
   } else {
-    for (const q of done) { saveBlob(q.result.blob, q.result.name); await new Promise((r) => setTimeout(r, 350)); }
+    for (const q of done) { await saveBlob(q.result.blob, q.result.name); await new Promise((r) => setTimeout(r, 350)); }
   }
 }
 
@@ -135,6 +135,7 @@ async function start() {
   running = true; cancel = false;
   let lock = null;
   try { lock = await navigator.wakeLock?.request('screen'); } catch { /* no disponible */ }
+  try { native?.keepAwake(true); } catch { /* ignorar */ }
   render(root);
   const opts = { ...prefs };
   for (const q of queue) {
@@ -160,6 +161,7 @@ async function start() {
     refreshRow(q);
   }
   try { lock && lock.release(); } catch { /* ignorar */ }
+  try { native?.keepAwake(false); } catch { /* ignorar */ }
   running = false;
   render(root);
   const ok = queue.filter((q) => q.state === 'ok');

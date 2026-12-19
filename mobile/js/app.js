@@ -1,5 +1,5 @@
 // Armazón de la app: pestañas, tema, idioma, instalación y archivos compartidos desde otras apps
-import { $, h, toast } from './util.js';
+import { $, h, toast, native } from './util.js';
 import { prefs, savePrefs } from './store.js';
 import { t, setLang } from './i18n.js';
 import * as compress from './ui-compress.js';
@@ -90,11 +90,30 @@ async function takeSharedFiles() {
   } catch { /* ignorar */ }
 }
 
+// Dentro de la app Android: archivos recibidos por "Compartir" (los entrega el puente nativo)
+async function takeNativeShared() {
+  let list = [];
+  try { list = JSON.parse(native.sharedFiles() || '[]'); } catch { list = []; }
+  const files = [];
+  for (const it of list) {
+    try {
+      const blob = await (await fetch(it.url)).blob();
+      files.push(new File([blob], it.name || 'archivo', { type: it.type || '' }));
+    } catch { toast(t('No se pudo abrir el archivo compartido')); }
+  }
+  if (files.length) { show('compress'); compress.addFiles(files); }
+}
+
 setLang(prefs.lang);
 applyTheme();
 show('compress');
-takeSharedFiles();
 
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+if (native) {
+  takeNativeShared();
+  window.addEventListener('ultra-shared', takeNativeShared);
+} else {
+  takeSharedFiles();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
 }

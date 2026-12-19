@@ -1,4 +1,5 @@
 // Utilidades compartidas
+import { t } from './i18n.js';
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 
@@ -68,15 +69,49 @@ export function kindOf(file) {
 
 export const KIND_ICON = { image: '🖼️', video: '🎬', audio: '🎵', pdf: '📕', office: '📄', zip: '🗜️', ultra: '📦', text: '📝', other: '📁' };
 
-export function saveBlob(blob, name) {
+/** Dentro de la app Android existe este puente nativo (ver android/); en el navegador es null. */
+export const native = window.UltraAndroid || null;
+
+const blobToBase64 = (blob) => new Promise((res, rej) => {
+  const fr = new FileReader();
+  fr.onload = () => res(String(fr.result).slice(String(fr.result).indexOf(',') + 1));
+  fr.onerror = () => rej(fr.error);
+  fr.readAsDataURL(blob);
+});
+
+/** Android: escribe el archivo en Descargas/UltraCompresor, de a bloques. */
+async function nativeWrite(blob, name, share) {
+  const id = native.begin(name, blob.type || '');
+  if (id < 0) return false;
+  const CHUNK = 3 * 256 * 1024; // múltiplo de 3: los bloques base64 se pueden concatenar
+  try {
+    for (let off = 0; off < blob.size; off += CHUNK) {
+      if (!native.append(id, await blobToBase64(blob.slice(off, off + CHUNK)))) return false;
+    }
+    return !!native.finish(id, !!share);
+  } catch {
+    native.abort(id);
+    return false;
+  }
+}
+
+/** Guarda un archivo. Devuelve true si se pudo. */
+export async function saveBlob(blob, name) {
+  if (native) {
+    const ok = await nativeWrite(blob, name, false);
+    toast(ok ? `${t('Guardado en Descargas/UltraCompresor')}: ${name}` : t('No se pudo guardar el archivo'));
+    return ok;
+  }
   const url = URL.createObjectURL(blob);
   const a = h('a', { href: url, download: name, style: 'display:none' });
   document.body.append(a);
   a.click();
   setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 30000);
+  return true;
 }
 
 export function canShareFiles() {
+  if (native) return true;
   try {
     return !!navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.txt', { type: 'text/plain' })] });
   } catch { return false; }
@@ -84,6 +119,7 @@ export function canShareFiles() {
 
 /** Abre el menú "Compartir" del teléfono. Devuelve false si no se pudo. */
 export async function shareBlob(blob, name) {
+  if (native) return nativeWrite(blob, name, true);
   try {
     const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
     if (!navigator.canShare || !navigator.canShare({ files: [file] })) return false;

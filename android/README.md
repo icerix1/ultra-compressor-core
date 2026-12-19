@@ -1,0 +1,36 @@
+# Ultra Compresor — app Android
+
+App nativa para Android 10 o superior. Por dentro muestra la interfaz de `../mobile/` en un WebView,
+servida desde el propio APK, y agrega lo que una página no puede hacer:
+
+- Guarda los resultados en **Descargas/UltraCompresor** y abre el menú **Compartir** nativo.
+- Aparece en el menú **Compartir** de la galería, WhatsApp, Archivos, etc. para recibir archivos.
+- Mantiene la pantalla encendida mientras comprime.
+- **No pide permiso de Internet**: la app no puede enviar archivos a ningún lado. Tampoco pide permiso de
+  almacenamiento: solo ve los archivos que elegís o le compartís.
+
+## Instalar el APK
+
+1. Pasar `UltraCompresor.apk` al teléfono y abrirlo.
+2. Android avisa que es una app de origen desconocido: permitir la instalación para esa vez.
+
+## Compilar
+
+No usa Gradle. Hace falta JDK 11+ y, del SDK de Android, `build-tools` (36 o superior; el `d8` de la 34
+falla con JDK 21) y la plataforma `android-34`:
+
+```bash
+ANDROID_BUILD_TOOLS=/ruta/sdk/build-tools/36.0.0 \
+ANDROID_JAR=/ruta/sdk/platforms/android-34/android.jar \
+./build.sh            # deja build/UltraCompresor.apk
+```
+
+La primera vez crea una clave de firma en `build/ultra-release.jks` (no se sube al repositorio). Para
+instalar una versión nueva encima de la anterior hay que firmar con **la misma clave** (`KEYSTORE=...`);
+con otra clave, Android pide desinstalar primero.
+
+## Cómo está hecho
+
+- `src/.../MainActivity.java`: WebView + selector de archivos + puente `window.UltraAndroid`
+  (`begin/append/finish` para guardar, `sharedFiles` para lo recibido, `keepAwake`).
+- `../mobile/js/util.js` detecta el puente (`native`) y lo usa en lugar de la descarga del navegador.
