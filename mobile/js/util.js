@@ -1,0 +1,150 @@
+// Utilidades compartidas
+export const $ = (s, r = document) => r.querySelector(s);
+export const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+/** Crea un elemento: h('button', {class:'x', onclick:fn}, 'texto', otroNodo) */
+export function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else if (k in el && k !== 'list') el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+export function fmtSize(b) {
+  b = Number(b) || 0;
+  const u = ['B', 'KB', 'MB', 'GB'];
+  let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return (i === 0 ? b.toFixed(0) : b.toFixed(b >= 100 ? 0 : b >= 10 ? 1 : 2)) + ' ' + u[i];
+}
+
+export function fmtTime(s) {
+  s = Math.max(0, Math.floor(Number(s) || 0));
+  const m = Math.floor(s / 60), ss = String(s % 60).padStart(2, '0');
+  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+export function extOf(name) {
+  const m = /\.([^./\\]+)$/.exec(String(name || ''));
+  return m ? m[1].toLowerCase() : '';
+}
+export function baseOf(name) {
+  return String(name || 'archivo').replace(/\.[^./\\]+$/, '') || 'archivo';
+}
+
+const EXT = {
+  image: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'],
+  video: ['mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', '3gp', 'ts', 'mts', 'flv', 'wmv'],
+  audio: ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'flac', 'wma', 'amr'],
+  pdf: ['pdf'],
+  office: ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'epub'],
+  zip: ['zip', 'jar', 'apk', 'cbz'],
+  ultra: ['ultra'],
+  text: ['txt', 'md', 'csv', 'json', 'xml', 'html', 'htm', 'log', 'ini', 'yml', 'yaml', 'py', 'js', 'css', 'svg', 'srt', 'tsv', 'rtf'],
+};
+
+/** Tipo de archivo según extensión (y MIME como respaldo). */
+export function kindOf(file) {
+  const e = extOf(file.name);
+  for (const [k, list] of Object.entries(EXT)) if (list.includes(e)) return k;
+  const t = String(file.type || '');
+  if (t === 'image/gif') return 'other';
+  if (t.startsWith('image/')) return 'image';
+  if (t.startsWith('video/')) return 'video';
+  if (t.startsWith('audio/')) return 'audio';
+  if (t.startsWith('text/')) return 'text';
+  return 'other';
+}
+
+export const KIND_ICON = { image: '🖼️', video: '🎬', audio: '🎵', pdf: '📕', office: '📄', zip: '🗜️', ultra: '📦', text: '📝', other: '📁' };
+
+export function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: name, style: 'display:none' });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 30000);
+}
+
+export function canShareFiles() {
+  try {
+    return !!navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.txt', { type: 'text/plain' })] });
+  } catch { return false; }
+}
+
+/** Abre el menú "Compartir" del teléfono. Devuelve false si no se pudo. */
+export async function shareBlob(blob, name) {
+  try {
+    const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    if (!navigator.canShare || !navigator.canShare({ files: [file] })) return false;
+    await navigator.share({ files: [file], title: name });
+    return true;
+  } catch (e) {
+    return e && e.name === 'AbortError';
+  }
+}
+
+let toastTimer = null;
+export function toast(msg, ms = 2600) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+/** Pide archivos al usuario con el selector del sistema. */
+export function pickFiles({ accept = '', multiple = true } = {}) {
+  return new Promise((resolve) => {
+    const inp = h('input', { type: 'file', accept, multiple, style: 'display:none' });
+    inp.addEventListener('change', () => { resolve(Array.from(inp.files || [])); inp.remove(); });
+    inp.addEventListener('cancel', () => { resolve([]); inp.remove(); });
+    document.body.append(inp);
+    inp.click();
+  });
+}
+
+export function canvasToBlob(canvas, type, quality) {
+  if (canvas.convertToBlob) return canvas.convertToBlob({ type, quality });
+  return new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('toBlob'))), type, quality));
+}
+
+export function makeCanvas(w, h2) {
+  if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h2);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h2;
+  return c;
+}
+
+const scripts = new Map();
+/** Carga un script clásico (UMD) una sola vez. */
+export function loadScript(src) {
+  if (!scripts.has(src)) {
+    scripts.set(src, new Promise((res, rej) => {
+      const s = h('script', { src });
+      s.onload = res;
+      s.onerror = () => rej(new Error('No se pudo cargar ' + src));
+      document.head.append(s);
+    }));
+  }
+  return scripts.get(src);
+}
+
+export function uniqueName(name, used) {
+  if (!used.has(name)) { used.add(name); return name; }
+  const b = baseOf(name), e = extOf(name);
+  for (let i = 2; ; i++) {
+    const n = `${b} (${i})${e ? '.' + e : ''}`;
+    if (!used.has(n)) { used.add(n); return n; }
+  }
+}
