@@ -181,7 +181,13 @@ async function probeVideo(M, file) {
     const [w, hh, dur, codec] = await Promise.all([vt.getDisplayWidth(), vt.getDisplayHeight(), input.computeDuration(), vt.getCodec()]);
     let fps = 30;
     try { fps = (await vt.computePacketStats(120)).averagePacketRate || 30; } catch { /* usar 30 */ }
-    return { w, h: hh, dur, fps: Math.min(60, Math.max(10, fps)), codec };
+    // Bitrate real del audio (para no "comprimirlo" a un valor más alto que el que ya tiene)
+    let audioBitrate = 0;
+    try {
+      const at = await input.getPrimaryAudioTrack();
+      if (at) audioBitrate = (await at.computePacketStats(300)).averageBitrate || 0;
+    } catch { /* sin dato */ }
+    return { w, h: hh, dur, fps: Math.min(60, Math.max(10, fps)), codec, audioBitrate };
   } catch {
     return null;
   } finally {
@@ -210,13 +216,6 @@ export async function compressVideo(file, opts, onProgress = () => {}) {
   const autoMax = { high: 1080, balanced: 1080, max: 720 }[opts.level] || 1080;
   const maxH = opts.videoMax > 0 ? opts.videoMax : autoMax;
   const shortSide = Math.min(info.w, info.h);
-  const scale = Math.min(1, maxH / shortSide);
-  const even = (v) => Math.max(2, Math.round((v * scale) / 2) * 2);
-  const outW = even(info.w), outH = even(info.h);
-
-  const srcBitrate = info.dur > 0 ? (file.size * 8) / info.dur : Infinity;
-  const audioBr = AUDIO_BR[opts.level] || AUDIO_BR.balanced;
-  const bpp = BPP[opts.level] || BPP.balanced;
 
   // "IA (Mejor)": HEVC si el teléfono lo codifica (≈35% menos peso); si no, H.264.
   // "Compatibilidad 100%": siempre H.264 + AAC en MP4.
@@ -229,19 +228,47 @@ export async function compressVideo(file, opts, onProgress = () => {}) {
     makeFormat = () => new M.WebMOutputFormat();
   }
   if (!codec) throw new Error(t('Este teléfono no tiene codificador de video disponible'));
-
   const eff = { hevc: 0.65, vp9: 0.7, av1: 0.6, avc: 1, vp8: 1.15 }[codec] || 1;
-  let bitrate = outW * outH * info.fps * bpp * eff;
-  bitrate = Math.min(bitrate, Math.max(150e3, (srcBitrate - audioBr) * 0.7)); // siempre por debajo del original
-  bitrate = Math.round(Math.max(150e3, bitrate));
-
-  const r = await runConversion(M, file, makeFormat, {
-    video: { codec, width: outW, height: outH, fit: 'contain', bitrate, forceTranscode: true },
-    audio: { bitrate: audioBr, numberOfChannels: 2 },
-  }, onProgress);
-  if (!r) throw new Error(t('Este teléfono no puede convertir ese video'));
   const label = { hevc: 'H.265', avc: 'H.264', vp9: 'VP9', vp8: 'VP8' }[codec];
-  return done(r, `${label} ${outW}×${outH} · ${Math.round(bitrate / 1000)} kbps`);
+  const bpp = BPP[opts.level] || BPP.balanced;
+
+  // Cuánto pesa hoy cada parte del video original
+  const srcTotal = info.dur > 0 ? (file.size * 8) / info.dur : Infinity;
+  const srcAudio = Math.min(info.audioBitrate || 0, srcTotal * 0.5);
+  const srcVideo = Math.max(60e3, srcTotal - srcAudio);
+
+  // Audio: si ya es liviano se copia tal cual; recodificarlo solo lo agrandaría
+  const audioTarget = AUDIO_BR[opts.level] || AUDIO_BR.balanced;
+  const audio = srcAudio > 0 && srcAudio <= audioTarget * 1.25 ? {} : { bitrate: audioTarget };
+
+  // Los codificadores de los teléfonos a veces se pasan del bitrate pedido. Si el resultado no
+  // baja de verdad, se reintenta más fuerte (menos bitrate y menos resolución).
+  const first = { high: 0.75, balanced: 0.62, max: 0.48 }[opts.level] || 0.62;
+  const attempts = [
+    { cap: maxH, factor: first },
+    { cap: Math.min(maxH, 720), factor: first * 0.62 },
+    { cap: Math.min(maxH, 480), factor: first * 0.4 },
+  ];
+  let best = null;
+  for (const at of attempts) {
+    const scale = Math.min(1, at.cap / shortSide);
+    const even = (v) => Math.max(2, Math.round((v * scale) / 2) * 2);
+    const outW = even(info.w), outH = even(info.h);
+    const ideal = outW * outH * info.fps * bpp * eff;
+    const bitrate = Math.round(Math.max(80e3, Math.min(ideal, srcVideo * at.factor))); // siempre por debajo del original
+    const r = await runConversion(M, file, makeFormat, {
+      video: { codec, width: outW, height: outH, fit: 'contain', bitrate, forceTranscode: true },
+      audio,
+    }, onProgress);
+    if (!r) { if (best) break; throw new Error(t('Este teléfono no puede convertir ese video')); }
+    const size = r.buffer.byteLength;
+    if (!best || size < best.size) best = { r, size, method: `${label} ${outW}×${outH} · ${Math.round(bitrate / 1000)} kbps` };
+    if (size <= file.size * 0.9) break; // ahorro real: listo
+  }
+  if (best.size >= file.size) {
+    return { blob: file, name: file.name, method: t('Este video ya estaba muy comprimido: no se pudo achicar más'), kept: true };
+  }
+  return done(best.r, best.method);
 }
 
 export async function compressAudio(file, opts, onProgress = () => {}) {

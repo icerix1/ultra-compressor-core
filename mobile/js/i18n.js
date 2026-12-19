@@ -18,7 +18,7 @@ const EN = {
   'No se pudo compartir': 'Could not share', 'Guardado en Descargas/UltraCompresor': 'Saved to Downloads/UltraCompresor', 'No se pudo guardar el archivo': 'Could not save the file', 'Ahorro total': 'Total saved', 'archivo(s)': 'file(s)', 'Todavía no agregaste archivos.': 'No files added yet.',
   'Se detiene al terminar el archivo actual': 'Stops after the current file', 'Cancelar': 'Cancel', 'Guardar todo': 'Save all', 'Limpiar': 'Clear',
   'Armando ZIP…': 'Building ZIP…', '¡Listo!': 'Done!',
-  'Ya es .ultra': 'Already .ultra', 'Ya estaba optimizado': 'Already optimized',
+  'Ya es .ultra': 'Already .ultra', 'Este video ya estaba muy comprimido: no se pudo achicar más': 'This video was already heavily compressed: it could not be made smaller', 'Ya estaba optimizado': 'Already optimized',
   'Este teléfono no puede abrir ese formato de imagen': 'This phone cannot open that image format', 'No se pudo codificar la imagen': 'Could not encode the image',
   'WebP sin pérdida': 'Lossless WebP', 'gráfico': 'graphic', 'foto': 'photo',
   'Este teléfono no puede convertir ese video': 'This phone cannot convert that video', 'No se pudo leer el video': 'Could not read the video',
