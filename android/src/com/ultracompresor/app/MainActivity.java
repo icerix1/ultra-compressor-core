@@ -16,6 +16,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -24,6 +25,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -64,6 +66,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        takeIntent(getIntent(), false);
+        createWebView();
+    }
+
+    private void createWebView() {
         web = new WebView(this);
         setContentView(web);
 
@@ -80,10 +87,9 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "UltraAndroid");
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
-
-        takeIntent(getIntent(), false);
         web.loadUrl(START);
     }
+
 
     @Override
     protected void onNewIntent(Intent intent) {
@@ -183,6 +189,19 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return status(404, "Not Found");
             }
+        }
+
+        /** Si el motor web se cae (por ejemplo, sin memoria con un archivo enorme), se reinicia la pantalla en vez de cerrar la app. */
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            if (view == web) {
+                ((ViewGroup) view.getParent()).removeView(view);
+                view.destroy();
+                synchronized (sharedById) { sharedNew.clear(); }
+                createWebView();
+                Toast.makeText(MainActivity.this, "Ultra Compresor se reinició (memoria insuficiente)", Toast.LENGTH_LONG).show();
+            }
+            return true;
         }
 
         @Override

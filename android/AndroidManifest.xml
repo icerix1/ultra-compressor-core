@@ -4,7 +4,9 @@
     android:versionCode="1"
     android:versionName="1.0.0">
 
-    <!-- Sin permiso de INTERNET a propósito: la app no puede enviar archivos a ningún lado. -->
+    <!-- Lo usa el motor WebView para cargar la interfaz, que sale del propio APK.
+         MainActivity bloquea cualquier pedido a un servidor externo (ver shouldInterceptRequest). -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
 
     <application

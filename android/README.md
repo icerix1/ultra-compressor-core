@@ -6,8 +6,9 @@ servida desde el propio APK, y agrega lo que una página no puede hacer:
 - Guarda los resultados en **Descargas/UltraCompresor** y abre el menú **Compartir** nativo.
 - Aparece en el menú **Compartir** de la galería, WhatsApp, Archivos, etc. para recibir archivos.
 - Mantiene la pantalla encendida mientras comprime.
-- **No pide permiso de Internet**: la app no puede enviar archivos a ningún lado. Tampoco pide permiso de
-  almacenamiento: solo ve los archivos que elegís o le compartís.
+- **No se conecta a ningún servidor**: toda la interfaz sale del propio APK y el código bloquea cualquier
+  pedido externo. No pide permiso de almacenamiento: solo ve los archivos que elegís o le compartís.
+- Si el motor web se queda sin memoria (un archivo enorme), la pantalla se reinicia en vez de cerrarse la app.
 
 ## Instalar el APK
 
@@ -34,3 +35,11 @@ con otra clave, Android pide desinstalar primero.
 - `src/.../MainActivity.java`: WebView + selector de archivos + puente `window.UltraAndroid`
   (`begin/append/finish` para guardar, `sharedFiles` para lo recibido, `keepAwake`).
 - `../mobile/js/util.js` detecta el puente (`native`) y lo usa en lugar de la descarga del navegador.
+
+## Estado de las pruebas
+
+- La interfaz y los compresores están probados en Chromium emulando un teléfono, incluido el puente
+  nativo simulado (guardar, compartir, recibir archivos).
+- El APK se instala bien en un emulador de Android 14, pero **no se pudo ejecutar ahí**: sin aceleración de
+  hardware el WebView del emulador se cae incluso con la app de prueba de Google. Falta probarlo en un
+  teléfono real.
