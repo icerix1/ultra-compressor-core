@@ -1,16 +1,12 @@
 // Preferencias (localStorage) y archivos recientes (IndexedDB)
-const PREF_KEY = 'ultra.prefs.v1';
+const PREF_KEY = 'ultra.prefs.v2';
 const DEFAULTS = {
-  lang: 'es', theme: 'formal',
+  lang: 'es',
   level: 'balanced',           // high | balanced | max
-  imgFormat: 'auto',           // auto | jpeg | webp | same
-  imgMax: 0,                   // lado máximo en px (0 = original)
+  imgFormat: 'auto',           // auto | jpeg | png | webp
   videoAction: 'ai_best',      // ai_best | keep_codec | mp4_solo | mkv_solo
-  videoMax: 0,                 // alto máximo (0 = automático)
-  audioFormat: 'aac',          // aac | opus
-  pdfMode: 'lossless',         // lossless | raster
-  otherMode: 'zip',            // zip | ultra
-  bundleZip: false,
+  audioFormat: 'auto',         // auto | aac | opus
+  docMode: 'auto',             // auto | raster | ultra
 };
 
 export const prefs = { ...DEFAULTS };

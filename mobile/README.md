@@ -10,16 +10,22 @@ Versión móvil de *Compresor Ultra-IA*. Esta carpeta es la interfaz y los compr
 
 ## Qué trae (y de dónde viene en la app de escritorio)
 
-| Pantalla | Qué hace | Equivalente de escritorio |
-|---|---|---|
-| **Comprimir** | Fotos (analiza si es foto o gráfico y prueba JPEG / WebP / WebP sin pérdida / PNG, se queda con el más liviano), video (H.265 o H.264 con el codificador del teléfono), audio (AAC u Opus), PDF (sin pérdida, o "máxima" pasando páginas a imagen), Word/Excel/PowerPoint/EPUB/ZIP (recompresión sin pérdida del contenedor), cualquier otro archivo a ZIP o `.ultra` | `compression_mixin.py`, `compresor_ultra_ia.py`, `video_compressor_*.py`, `rust_ultra_core` |
-| **Recientes** | Historial con búsqueda, filtro por tipo y orden; volver a guardar o compartir | Pestaña "Archivos recientes" |
-| **Reconvertir** | Extraer `.ultra` y ZIP, pasar video a MP4/MKV sin recomprimir, convertir imágenes | Pestaña "Reconversión" |
-| **Reproductor** | Lista de audio y video, velocidad, repetir | `video_player*.py`, reproductor de audio |
-| **Lector** | PDF, Word (.docx), texto e imágenes | `doc_reader_mixin.py` |
+La interfaz copia la de la app de escritorio (tema formal): mismas pestañas arriba, tablas, marcos
+"Opciones por tipo" / "Acciones", botones de solo texto y los mismos textos. En pantallas angostas los dos
+paneles de cada pestaña se apilan; en pantallas anchas quedan lado a lado como en la PC.
 
-También: tema claro / oscuro / retro, español / inglés, y la app aparece en el menú **Compartir** de Android
-(compartís una foto o un video desde la galería y llega directo a la cola de compresión).
+| Pestaña | Qué hace | Equivalente de escritorio |
+|---|---|---|
+| **Comprimir Experimental** | Lista Archivo / Tamaño / Estado, opciones por tipo e "Iniciar Compresión". Fotos, video, audio, PDF, Office/ZIP y cualquier otro archivo (ZIP o `.ultra`) | `compression_mixin.py`, `compresor_ultra_ia.py`, `video_compressor_*.py`, `rust_ultra_core` |
+| **Archivos recientes** | Tabla con Buscar, Ordenar y Filtrar; Guardar o Compartir en lugar de "Abrir ubicación" | Pestaña "Archivos recientes" |
+| **Reproductor audio** | Playlist, Play / Stop, posición y volumen | Reproductor de audio |
+| **Reproductor Video** | Abrir Video, Play, −5s / +5s, Stop | `video_player*.py` |
+| **Lector documentos** | PDF, Word (.docx), texto e imágenes | `doc_reader_mixin.py` |
+| **Reconversión** | Extraer `.ultra` y ZIP, pasar video a MP4/MKV sin recomprimir, convertir imágenes | `create_reconversion_tab` (en la PC no está visible) |
+
+Diferencias con la PC: se agrega el grupo "Nivel" en las opciones; no están AVI, ICO, MP3, OGG ni DJVU (el
+teléfono no tiene esos codificadores); "Agregar ▾" ofrece "Fotos y videos..." en lugar de "Carpeta...".
+En español e inglés, y la app aparece en el menú **Compartir** de Android.
 
 Los `.ultra` que genera el celular (zlib) se abren en la app de escritorio. El celular abre los `.ultra`
 de escritorio comprimidos con zlib, gzip o zstd; los que usan LZMA, BZip2 o Brotli solo los abre el escritorio.
@@ -55,7 +61,7 @@ mobile/
   css/app.css
   js/app.js            armazón: pestañas, tema, idioma, instalación, archivos compartidos
   js/compress.js       motores de compresión por tipo y formato .ultra
-  js/ui-*.js           una pantalla por archivo
+  js/ui-*.js           una pestaña por archivo
   js/store.js          preferencias e historial (IndexedDB)
   js/i18n.js           traducciones
   vendor/              librerías de terceros (ver vendor/README.md)

@@ -27,6 +27,7 @@ export async function compressFile(file, opts, onProgress = () => {}) {
   if (kind === 'image') r = await compressImage(file, opts);
   else if (kind === 'video') r = await compressVideo(file, opts, onProgress);
   else if (kind === 'audio') r = await compressAudio(file, opts, onProgress);
+  else if (opts.forceUltra && kind !== 'ultra') r = await packUltra(file); // "Forzar salida ULTRA"
   else if (kind === 'pdf') r = await compressPdf(file, opts, onProgress);
   else if (kind === 'office' || kind === 'zip') r = await recompressZip(file);
   else if (kind === 'ultra') r = { blob: file, name: file.name, method: t('Ya es .ultra'), kept: true };
@@ -145,7 +146,7 @@ export async function compressImage(file, opts) {
   const best = cands.reduce((a, b) => (b.blob.size < a.blob.size ? b : a));
   const kindTxt = feat.graphic ? t('gráfico') : t('foto');
   const resized = scale < 1 ? ` · ${w}×${hh}` : '';
-  const converted = (opts.imgFormat === 'jpeg' || opts.imgFormat === 'webp') && best.ext !== (srcFmt === 'jpeg' ? 'jpg' : srcFmt);
+  const converted = ['jpeg', 'webp', 'png'].includes(opts.imgFormat) && best.ext !== (srcFmt === 'jpeg' ? 'jpg' : srcFmt);
   return { blob: best.blob, name: `${baseOf(file.name)}.${best.ext}`, method: `${best.method} (${kindTxt})${resized}`, converted };
 }
 

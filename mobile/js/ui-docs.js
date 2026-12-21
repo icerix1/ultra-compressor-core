@@ -1,5 +1,5 @@
 // Pestaña "Lector": PDF, Word (.docx), texto e imágenes
-import { h, extOf, kindOf, pickFiles, loadScript } from './util.js';
+import { h, tb, extOf, kindOf, pickFiles, loadScript } from './util.js';
 import { t } from './i18n.js';
 import { lib } from './compress.js';
 
@@ -13,10 +13,11 @@ function draw() {
   const isText = file && view.querySelector('pre');
   root.replaceChildren(
     h('div', { class: 'row' },
-      h('button', { class: 'btn primary grow', onclick: async () => { const f = await pickFiles({ multiple: false, accept: '.pdf,.docx,.txt,.md,.csv,.json,.xml,.log,.html,.srt,image/*,text/*' }); if (f[0]) open(f[0]); } }, '📂 ', t('Abrir documento')),
-      isText && h('button', { class: 'btn', 'aria-label': t('Letra más chica'), onclick: () => zoom(-1) }, 'A−'),
-      isText && h('button', { class: 'btn', 'aria-label': t('Letra más grande'), onclick: () => zoom(1) }, 'A+')),
-    file ? h('div', { class: 'now' }, '📖 ', file.name) : h('div', { class: 'muted center' }, t('Abrí un PDF, Word (.docx), texto o imagen para leerlo acá.')),
+      h('div', { class: 'title grow' }, t('Lector de documentos')),
+      isText && tb('A−', () => zoom(-1), { 'aria-label': t('Letra más chica') }),
+      isText && tb('A+', () => zoom(1), { 'aria-label': t('Letra más grande') }),
+      tb(t('Abrir documento'), async () => { const f = await pickFiles({ multiple: false, accept: '.pdf,.docx,.txt,.md,.csv,.json,.xml,.log,.html,.srt,image/*,text/*' }); if (f[0]) open(f[0]); })),
+    h('div', { class: 'muted', style: 'margin:4px 0 8px;min-height:18px' }, file ? file.name : ''),
     view,
   );
 }
@@ -31,7 +32,7 @@ export async function open(f) {
   file = f;
   const my = ++token;
   if (pdfDoc) { try { pdfDoc.destroy(); } catch { /* ignorar */ } pdfDoc = null; }
-  view.replaceChildren(h('div', { class: 'bar pulse' }, h('i')));
+  view.replaceChildren(h('div', { class: 'muted' }, t('Abriendo…')));
   draw();
   try {
     const ext = extOf(f.name), kind = kindOf(f);
@@ -40,7 +41,7 @@ export async function open(f) {
     else if (kind === 'image') view.replaceChildren(h('img', { src: URL.createObjectURL(f), alt: f.name }));
     else await showText(f, my);
   } catch (e) {
-    if (my === token) view.replaceChildren(h('div', { class: 'card' }, `${t('No se pudo abrir el documento')}: ${(e && e.message) || e}`));
+    if (my === token) view.replaceChildren(h('div', null, `${t('No se pudo abrir el documento')}: ${(e && e.message) || e}`));
   }
   if (my === token) draw();
 }
@@ -53,7 +54,7 @@ async function showText(f, my) {
   catch { text = new TextDecoder('windows-1252').decode(buf); }
   if (my !== token) return;
   const pre = h('pre', { style: `font-size:${fontSize}px` }, text);
-  view.replaceChildren(h('div', { class: 'card' }, pre), f.size > MAX ? h('div', { class: 'muted' }, t('Se muestran los primeros 2 MB.')) : null);
+  view.replaceChildren(pre, f.size > MAX ? h('div', { class: 'muted' }, t('Se muestran los primeros 2 MB.')) : null);
 }
 
 async function showDocx(f, my) {
@@ -77,7 +78,7 @@ async function showPdf(f, my) {
   }
   if (my !== token) { doc.destroy(); return; }
   pdfDoc = doc;
-  const width = Math.min(760, root.clientWidth || 360) - 24;
+  const width = Math.max(200, (view.clientWidth || 340) - 18);
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const holders = [];
   // Las páginas se dibujan recién cuando entran en pantalla (ahorra memoria en el teléfono)

@@ -1,38 +1,37 @@
-// Armazón de la app: pestañas, tema, idioma, instalación y archivos compartidos desde otras apps
+// Armazón de la app: pestañas (como el Notebook de escritorio), idioma, instalación y archivos compartidos
 import { $, h, toast, native } from './util.js';
 import { prefs, savePrefs } from './store.js';
 import { t, setLang } from './i18n.js';
 import * as compress from './ui-compress.js';
 import * as recents from './ui-recents.js';
-import * as reconv from './ui-reconv.js';
-import * as media from './ui-media.js';
+import * as audio from './ui-audio.js';
+import * as video from './ui-video.js';
 import * as docs from './ui-docs.js';
+import * as reconv from './ui-reconv.js';
 
 const TABS = [
-  { id: 'compress', ico: '🗜️', label: 'Comprimir', mod: compress },
-  { id: 'recents', ico: '🕘', label: 'Recientes', mod: recents },
-  { id: 'reconv', ico: '♻️', label: 'Reconvertir', mod: reconv },
-  { id: 'media', ico: '▶️', label: 'Reproductor', mod: media },
-  { id: 'docs', ico: '📖', label: 'Lector', mod: docs },
+  { id: 'compress', label: 'Comprimir Experimental', mod: compress },
+  { id: 'recents', label: 'Archivos recientes', mod: recents },
+  { id: 'audio', label: 'Reproductor audio', mod: audio },
+  { id: 'video', label: 'Reproductor Video', mod: video },
+  { id: 'docs', label: 'Lector documentos', mod: docs },
+  { id: 'reconv', label: 'Reconversión', mod: reconv },
 ];
-const THEMES = ['formal', 'dark', 'retro'];
 let current = 'compress';
 const built = new Set();
 
-function applyTheme() {
-  document.documentElement.dataset.theme = prefs.theme;
-  const bg = getComputedStyle(document.documentElement).getPropertyValue('--card').trim();
-  $('meta[name=theme-color]').content = bg || '#0078D4';
-}
-
 function renderShell() {
   document.documentElement.lang = prefs.lang;
-  $('#btnLang').textContent = prefs.lang === 'es' ? 'ES' : 'EN';
+  document.title = t('Compresor Ultra-IA Experimental');
+  $('#btnLang').textContent = prefs.lang === 'es' ? 'EN' : 'ES'; // muestra el idioma al que cambia, como en la PC
   $('#btnInstall').textContent = t('Instalar');
   const nav = $('#tabs');
+  const left = nav.scrollLeft;
   nav.replaceChildren(...TABS.map((tab) => h('button', {
     role: 'tab', 'aria-selected': String(tab.id === current), onclick: () => show(tab.id),
-  }, h('span', { class: 'ico' }, tab.ico), t(tab.label))));
+  }, t(tab.label))));
+  nav.scrollLeft = left;
+  nav.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 export function show(id) {
@@ -48,11 +47,6 @@ export function show(id) {
   renderShell();
 }
 
-$('#btnTheme').addEventListener('click', () => {
-  prefs.theme = THEMES[(THEMES.indexOf(prefs.theme) + 1) % THEMES.length];
-  savePrefs(); applyTheme();
-  toast(t('Tema') + ': ' + t({ formal: 'Claro', dark: 'Oscuro', retro: 'Retro' }[prefs.theme]));
-});
 $('#btnLang').addEventListener('click', () => {
   prefs.lang = prefs.lang === 'es' ? 'en' : 'es';
   savePrefs(); setLang(prefs.lang);
@@ -105,7 +99,6 @@ async function takeNativeShared() {
 }
 
 setLang(prefs.lang);
-applyTheme();
 show('compress');
 
 if (native) {

@@ -1,5 +1,18 @@
 // Idiomas: los textos se escriben en español y se traducen con esta tabla (igual que la app de escritorio)
 const EN = {
+  'Compresor Ultra-IA Experimental': 'Experimental Ultra-AI Compressor', 'Comprimir Experimental': 'Experimental Compress', 'Archivos recientes': 'Recent files',
+  'Reproductor audio': 'Audio player', 'Reproductor Video': 'Video player', 'Lector documentos': 'Document reader',
+  'Archivos para compresión experimental:': 'Files for experimental compression:', 'Agregar ▾': 'Add ▾', 'Archivos...': 'Files...', 'Fotos y videos...': 'Photos and videos...',
+  'Seleccionar todo': 'Select all', 'Archivo': 'File', 'Tamaño': 'Size', 'Estado': 'Status', 'Tipo: -': 'Type: -', 'Tipo:': 'Type:', 'Tipos:': 'Types:', 'Archivo:': 'File:',
+  'Imagen': 'Image', 'Documento': 'Document', 'Imagen:': 'Image:', 'Video:': 'Video:', 'Audio:': 'Audio:', 'Documento:': 'Document:', 'Nivel:': 'Level:',
+  'Convertir + comprimir a JPG (JPEG)': 'Convert + compress to JPG (JPEG)', 'Convertir + comprimir a PNG': 'Convert + compress to PNG', 'Convertir + comprimir a WEBP': 'Convert + compress to WEBP',
+  'Convertir + comprimir a M4A (AAC)': 'Convert + compress to M4A (AAC)', 'Convertir + comprimir a OPUS': 'Convert + compress to OPUS',
+  'PDF: compresión máxima (páginas como imagen)': 'PDF: maximum compression (pages as images)', 'Forzar salida ULTRA (.ultra)': 'Force ULTRA output (.ultra)',
+  'Iniciar Compresión': 'Start Compression', 'Sin cambios': 'Unchanged', 'Resultado:': 'Result:',
+  'Archivos comprimidos recientemente:': 'Recently compressed files:', 'Buscar:': 'Search:', 'Ordenar ▾': 'Sort ▾', 'Filtrar ▾': 'Filter ▾', 'Modificado': 'Modified',
+  'Ascendente': 'Ascending', 'Descendente': 'Descending', 'Todos': 'All', 'Videos': 'Videos', 'Acciones': 'Actions', 'Ubicación:': 'Location:', 'Guardado en la app': 'Stored in the app',
+  'Playlist audio:': 'Audio playlist:', 'Agregar': 'Add', 'Sin audio cargado': 'No audio loaded', 'Pausa': 'Pause', 'Volumen:': 'Volume:', 'Posición': 'Position',
+  'Abrir Video': 'Open Video', 'Sin video cargado': 'No video loaded', 'Pantalla completa': 'Full screen', 'Lector de documentos': 'Document reader', 'Abriendo…': 'Opening…',
   'Comprimir': 'Compress', 'Recientes': 'Recent', 'Reconvertir': 'Convert back', 'Reproductor': 'Player', 'Lector': 'Reader',
   'Instalar': 'Install', 'No se pudo abrir el archivo compartido': 'Could not open the shared file', 'Tema': 'Theme', 'Claro': 'Light', 'Oscuro': 'Dark', 'Retro': 'Retro',
   'Fotos y videos': 'Photos & videos', 'Archivos': 'Files',

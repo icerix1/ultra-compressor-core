@@ -1,127 +1,131 @@
-// Pestaña "Comprimir": cola de archivos, opciones por tipo y resultados
-import { h, fmtSize, kindOf, KIND_ICON, saveBlob, shareBlob, canShareFiles, pickFiles, toast, native } from './util.js';
+// Pestaña "Comprimir Experimental": misma disposición que la app de escritorio
+// (lista Archivo / Tamaño / Estado, marco "Opciones por tipo", "Iniciar Compresión" y barra de progreso)
+import { h, tb, lf, menu, fmtSize, kindOf, kindGroup, GROUP_NAME, saveBlob, shareBlob, canShareFiles, pickFiles, toast, native } from './util.js';
 import { prefs, savePrefs, recentsAdd } from './store.js';
 import { t } from './i18n.js';
 import { compressFile, zipMany } from './compress.js';
 
 let root = null;
 let queue = []; // {id, file, kind, state:'wait'|'run'|'ok'|'err'|'kept', progress, result, error}
+let selected = new Set();
 let running = false, cancel = false, seq = 0;
 
 export function addFiles(files) {
+  let last = null;
   for (const file of files) {
     if (!file || !file.size) continue;
-    queue.push({ id: ++seq, file, kind: kindOf(file), state: 'wait', progress: 0 });
+    last = { id: ++seq, file, kind: kindOf(file), state: 'wait', progress: 0 };
+    queue.push(last);
   }
+  if (last && selected.size <= 1) selected = new Set([last.id]);
   if (root) render(root);
 }
 
 const pct = (a, b) => (a > 0 ? Math.min(b > 0 ? 99 : 100, Math.round((1 - b / a) * 100)) : 0);
+const isDone = (q) => q.state === 'ok' || q.state === 'kept';
 
-function select(key, options) {
-  return h('select', { onchange: (e) => { const v = e.target.value; prefs[key] = /^\d+$/.test(v) ? Number(v) : v; savePrefs(); } },
-    options.map(([v, label]) => h('option', { value: String(v), selected: String(prefs[key]) === String(v) }, t(label))));
-}
-const opt = (label, control, hint) => h('div', { class: 'opt' }, h('label', null, t(label)), control, hint && h('div', { class: 'muted' }, t(hint)));
-
-function optionsCard() {
-  const kinds = new Set(queue.map((q) => q.kind));
-  const any = (...k) => !queue.length || k.some((x) => kinds.has(x));
-  const levels = [['high', 'Alta calidad'], ['balanced', 'Equilibrado'], ['max', 'Máxima compresión']];
-  const seg = h('div', { class: 'seg' }, levels.map(([v, label]) => h('button', {
-    'aria-pressed': String(prefs.level === v), onclick: () => { prefs.level = v; savePrefs(); render(root); },
-  }, t(label))));
-  return h('details', { class: 'card', open: optionsOpen, ontoggle: (e) => { optionsOpen = e.target.open; } },
-    h('summary', null, t('Opciones por tipo')),
-    opt('Nivel', seg),
-    any('image') && opt('Imágenes', h('div', { class: 'row' },
-      h('div', { class: 'grow' }, select('imgFormat', [['auto', 'Automático (el más liviano)'], ['jpeg', 'JPEG (máxima compatibilidad)'], ['webp', 'WebP'], ['same', 'Mismo formato que el original']])),
-      h('div', { class: 'grow' }, select('imgMax', [[0, 'Tamaño original'], [3840, 'Hasta 3840 px'], [1920, 'Hasta 1920 px'], [1280, 'Hasta 1280 px'], [800, 'Hasta 800 px']])))),
-    any('video') && opt('Video', h('div', { class: 'row' },
-      h('div', { class: 'grow' }, select('videoAction', [['ai_best', 'Compresión IA (Mejor)'], ['keep_codec', 'Compresión (Compatibilidad 100%)'], ['mp4_solo', 'Cambiar formato a MP4'], ['mkv_solo', 'Cambiar formato a MKV']])),
-      h('div', { class: 'grow' }, select('videoMax', [[0, 'Resolución automática'], [1080, 'Hasta 1080p'], [720, 'Hasta 720p'], [480, 'Hasta 480p']])))),
-    any('audio') && opt('Audio', select('audioFormat', [['aac', 'M4A (AAC) — compatible'], ['opus', 'Opus — más liviano']])),
-    any('pdf') && opt('PDF', select('pdfMode', [['lossless', 'Sin pérdida (mantiene el texto)'], ['raster', 'Máxima: páginas como imagen (escaneos)']]),
-      prefs.pdfMode === 'raster' ? 'En modo máximo el texto del PDF deja de poder seleccionarse.' : ''),
-    any('text', 'other') && opt('Otros archivos', select('otherMode', [['zip', 'ZIP (se abre en cualquier lado)'], ['ultra', '.ultra (compatible con la app de escritorio)']])),
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: prefs.bundleZip, onchange: (e) => { prefs.bundleZip = e.target.checked; savePrefs(); } }), t('Al terminar, juntar todo en un solo ZIP')),
-  );
-}
-let optionsOpen = false;
-
-function itemRow(q) {
-  const r = q.result;
-  let state;
-  if (q.state === 'wait') state = t('Pendiente');
-  else if (q.state === 'run') state = `${t('Comprimiendo…')} ${q.progress > 0 ? Math.round(q.progress * 100) + '%' : ''}`;
-  else if (q.state === 'err') state = `${t('Error')}: ${q.error}`;
-  else if (q.state === 'kept') state = r.method;
-  else state = `${fmtSize(q.file.size)} → ${fmtSize(r.blob.size)}`;
-  const saving = q.state === 'ok' ? pct(q.file.size, r.blob.size) : null;
-  return h('div', { class: `item ${q.state === 'ok' ? 'ok' : q.state === 'err' ? 'err' : q.state === 'run' ? 'active' : ''}`, dataset: { id: q.id } },
-    h('div', { class: 'head' },
-      h('div', { class: 'ico' }, KIND_ICON[q.kind]),
-      h('div', { class: 'grow' },
-        h('div', { class: 'name' }, r && q.state === 'ok' ? r.name : q.file.name),
-        h('div', { class: 'sub state' }, state, saving != null && h('span', null, ' ', h('span', { class: 'badge' }, saving >= 0 ? `−${saving}%` : `+${-saving}%`))),
-        q.state === 'wait' && h('div', { class: 'sub' }, fmtSize(q.file.size)),
-        q.state === 'ok' && h('div', { class: 'sub' }, r.method)),
-      !running && h('button', { class: 'x', 'aria-label': t('Quitar'), onclick: () => { queue = queue.filter((x) => x !== q); render(root); } }, '✕')),
-    q.state === 'run' && h('div', { class: `bar ${q.progress > 0 ? '' : 'pulse'}` }, h('i', { style: `width:${Math.round(q.progress * 100)}%` })),
-    (q.state === 'ok') && h('div', { class: 'row' },
-      h('button', { class: 'btn small primary', onclick: () => saveBlob(r.blob, r.name) }, '⬇ ', t('Guardar')),
-      canShareFiles() && h('button', { class: 'btn small', onclick: async () => { if (!(await shareBlob(r.blob, r.name))) toast(t('No se pudo compartir')); } }, '↗ ', t('Compartir'))),
-  );
+function stateText(q) {
+  if (q.state === 'wait') return t('Pendiente');
+  if (q.state === 'run') return `${t('Comprimiendo…')}${q.progress > 0 ? ' ' + Math.round(q.progress * 100) + '%' : ''}`;
+  if (q.state === 'err') return t('Error');
+  if (q.state === 'kept') return t('Sin cambios');
+  return `✓ −${pct(q.file.size, q.result.blob.size)}%`;
 }
 
-function summaryCard() {
-  const done = queue.filter((q) => q.state === 'ok' || q.state === 'kept');
-  if (!done.length || running) return null;
-  const orig = done.reduce((s, q) => s + q.file.size, 0);
-  const out = done.reduce((s, q) => s + q.result.blob.size, 0);
-  return h('div', { class: 'summary' },
-    h('div', null, t('Ahorro total'), ': ', h('b', null, fmtSize(orig - out)), ` (${pct(orig, out)}%)`),
-    h('div', { class: 'muted' }, `${fmtSize(orig)} → ${fmtSize(out)} · ${done.length} ${t('archivo(s)')}`));
+// Opciones por tipo: mismos textos que la app de escritorio
+const OPTIONS = {
+  image: ['Imagen:', 'imgFormat', [['auto', 'Compresión IA (Mejor)'], ['jpeg', 'Convertir + comprimir a JPG (JPEG)'], ['png', 'Convertir + comprimir a PNG'], ['webp', 'Convertir + comprimir a WEBP']]],
+  video: ['Video:', 'videoAction', [['ai_best', 'Compresión IA (Mejor)'], ['keep_codec', 'Compresión (Compatibilidad 100%)'], ['mp4_solo', 'Cambiar formato a MP4'], ['mkv_solo', 'Cambiar formato a MKV']]],
+  audio: ['Audio:', 'audioFormat', [['auto', 'Compresión IA (Mejor)'], ['aac', 'Convertir + comprimir a M4A (AAC)'], ['opus', 'Convertir + comprimir a OPUS']]],
+  doc: ['Documento:', 'docMode', [['auto', 'Compresión IA (Mejor)'], ['raster', 'PDF: compresión máxima (páginas como imagen)'], ['ultra', 'Forzar salida ULTRA (.ultra)']]],
+};
+const LEVELS = ['Nivel:', 'level', [['high', 'Alta calidad'], ['balanced', 'Equilibrado'], ['max', 'Máxima compresión']]];
+
+function radioGroup([title, key, options]) {
+  return h('div', { class: 'group' }, h('div', null, t(title)),
+    options.map(([value, label]) => h('label', { class: 'radio' },
+      h('input', { type: 'radio', name: 'opt-' + key, checked: prefs[key] === value, disabled: running, onchange: () => { prefs[key] = value; savePrefs(); } }),
+      t(label))));
+}
+
+function optionsFrame() {
+  const sel = queue.filter((q) => selected.has(q.id));
+  const groups = [...new Set(sel.map((q) => kindGroup(q.kind)))];
+  const one = sel.length === 1 ? sel[0] : null;
+  const typeLine = !groups.length ? t('Tipo: -') : `${t(groups.length > 1 ? 'Tipos:' : 'Tipo:')} ${groups.map((g) => t(GROUP_NAME[g])).join(', ')}`;
+  const fileLine = `${t('Archivo:')} ${one ? one.file.name : sel.length > 1 ? `${sel.length} ${t('archivo(s)')}` : '-'}`;
+  return lf(t('Opciones por tipo'),
+    h('div', { class: 'info' }, typeLine),
+    h('div', { class: 'info' }, fileLine),
+    groups.map((g) => radioGroup(OPTIONS[g])),
+    groups.length ? radioGroup(LEVELS) : null,
+    one && one.state === 'err' && h('div', { class: 'info', style: 'margin-top:6px' }, `${t('Error')}: ${one.error}`),
+    one && isDone(one) && h('div', { class: 'info', style: 'margin-top:6px' }, `${t('Resultado:')} ${one.state === 'ok' ? `${fmtSize(one.file.size)} → ${fmtSize(one.result.blob.size)} · ` : ''}${one.result.method}`),
+    one && one.state === 'ok' && h('div', { class: 'row center' },
+      tb(t('Guardar'), () => saveBlob(one.result.blob, one.result.name)),
+      canShareFiles() && tb(t('Compartir'), async () => { if (!(await shareBlob(one.result.blob, one.result.name))) toast(t('No se pudo compartir')); })));
+}
+
+function rowEl(q) {
+  return h('tr', { class: selected.has(q.id) ? 'sel' : '', dataset: { id: q.id }, onclick: () => { selected = new Set([q.id]); render(root); } },
+    h('td', { title: q.file.name }, q.state === 'ok' ? q.result.name : q.file.name),
+    h('td', { class: 'num' }, fmtSize(q.file.size)),
+    h('td', null, stateText(q)));
+}
+
+function overall() {
+  if (!queue.length) return 0;
+  const done = queue.filter((q) => q.state !== 'wait' && q.state !== 'run').length;
+  const cur = queue.find((q) => q.state === 'run');
+  return (done + (cur ? cur.progress : 0)) / queue.length;
 }
 
 export function render(el) {
   root = el;
   const pending = queue.filter((q) => q.state === 'wait').length;
-  const done = queue.filter((q) => q.state === 'ok' || q.state === 'kept');
-  const drop = h('div', { class: 'drop' },
-    h('div', { class: 'btns' },
-      h('button', { class: 'btn primary big', disabled: running, onclick: async () => addFiles(await pickFiles({ accept: 'image/*,video/*' })) }, '🖼️ ', t('Fotos y videos')),
-      h('button', { class: 'btn big', disabled: running, onclick: async () => addFiles(await pickFiles()) }, '📁 ', t('Archivos'))),
-    h('div', { class: 'hint' }, t('Fotos, videos, audio, PDF, Word, Excel, ZIP… Todo se procesa en tu teléfono: nada se sube a internet.')));
-  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
-  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (!running) addFiles(Array.from(e.dataTransfer.files || [])); });
+  const done = queue.filter(isDone);
+  const saved = queue.filter((q) => q.state === 'ok');
+  const orig = done.reduce((s, q) => s + q.file.size, 0), out = done.reduce((s, q) => s + q.result.blob.size, 0);
 
-  el.replaceChildren(
-    drop,
-    optionsCard(),
-    queue.length ? h('div', { class: 'list' }, queue.map(itemRow)) : h('div', { class: 'muted center' }, t('Todavía no agregaste archivos.')),
-    queue.length ? h('div', { class: 'sticky' },
-      summaryCard(),
+  const left = h('div', { class: 'left' },
+    h('div', null, t('Archivos para compresión experimental:')),
+    h('div', { class: 'row' },
+      menu(t('Agregar ▾'), [
+        [t('Archivos...'), async () => { if (!running) addFiles(await pickFiles()); }],
+        [t('Fotos y videos...'), async () => { if (!running) addFiles(await pickFiles({ accept: 'image/*,video/*' })); }],
+      ]),
+      tb(t('Limpiar'), () => { queue = []; selected = new Set(); render(root); }, { disabled: running }),
+      tb(t('Seleccionar todo'), () => { selected = new Set(queue.map((q) => q.id)); render(root); })),
+    h('div', { class: 'tablebox' },
+      h('table', { class: 'grid' },
+        h('colgroup', null, h('col', { style: 'width:44%' }), h('col', { style: 'width:22%' }), h('col', { style: 'width:34%' })),
+        h('thead', null, h('tr', null, h('th', null, t('Archivo')), h('th', null, t('Tamaño')), h('th', null, t('Estado')))),
+        h('tbody', null, queue.map(rowEl)))));
+
+  const right = h('div', { class: 'right' },
+    optionsFrame(),
+    h('div', { class: 'row center', style: 'margin-top:8px' },
       running
-        ? h('button', { class: 'btn big danger', onclick: () => { cancel = true; toast(t('Se detiene al terminar el archivo actual')); } }, t('Cancelar'))
-        : pending
-          ? h('button', { class: 'btn primary big', id: 'btnStart', onclick: start }, `${t('Comprimir')} (${pending})`)
-          : null,
-      !running && h('div', { class: 'row' },
-        done.length > 1 && h('button', { class: 'btn grow', onclick: saveAll }, '⬇ ', t('Guardar todo')),
-        h('button', { class: 'btn grow', onclick: () => { queue = []; render(root); } }, t('Limpiar')))) : null,
-  );
+        ? tb(t('Cancelar'), () => { cancel = true; toast(t('Se detiene al terminar el archivo actual')); })
+        : tb(t('Iniciar Compresión'), start, { id: 'btnStart', disabled: !pending })),
+    h('div', { class: 'pbar', id: 'pbar' }, h('i', { style: `width:${Math.round(overall() * 100)}%` })),
+    done.length && !running ? h('div', { class: 'center', id: 'summary', style: 'margin-top:6px' },
+      `${t('Ahorro total')}: ${fmtSize(orig - out)} (${pct(orig, out)}%) · ${fmtSize(orig)} → ${fmtSize(out)}`) : null,
+    saved.length > 1 && !running ? h('div', { class: 'row center' }, tb(t('Guardar todo'), saveAll)) : null);
+
+  el.replaceChildren(h('div', { class: 'cols' }, left, right));
 }
 
 function refreshRow(q) {
-  const old = root && root.querySelector(`.item[data-id="${q.id}"]`);
-  if (old) old.replaceWith(itemRow(q));
+  const old = root && root.querySelector(`tr[data-id="${q.id}"]`);
+  if (old) old.replaceWith(rowEl(q));
+  const bar = root && root.querySelector('#pbar > i');
+  if (bar) bar.style.width = Math.round(overall() * 100) + '%';
 }
 
 async function saveAll() {
-  const done = queue.filter((q) => q.state === 'ok' || q.state === 'kept');
-  if (prefs.bundleZip || done.length > 6) {
+  const done = queue.filter((q) => q.state === 'ok');
+  if (done.length > 6) {
     toast(t('Armando ZIP…'));
     const blob = await zipMany(done.map((q) => ({ name: q.result.name, blob: q.result.blob })));
     await saveBlob(blob, `ultra-compresor-${new Date().toISOString().slice(0, 10)}.zip`);
@@ -137,7 +141,10 @@ async function start() {
   try { lock = await navigator.wakeLock?.request('screen'); } catch { /* no disponible */ }
   try { native?.keepAwake(true); } catch { /* ignorar */ }
   render(root);
-  const opts = { ...prefs };
+  const opts = {
+    level: prefs.level, imgFormat: prefs.imgFormat, imgMax: 0, videoAction: prefs.videoAction, videoMax: 0, audioFormat: prefs.audioFormat,
+    pdfMode: prefs.docMode === 'raster' ? 'raster' : 'lossless', forceUltra: prefs.docMode === 'ultra', otherMode: 'zip',
+  };
   for (const q of queue) {
     if (cancel) break;
     if (q.state !== 'wait') continue;
@@ -164,7 +171,5 @@ async function start() {
   try { native?.keepAwake(false); } catch { /* ignorar */ }
   running = false;
   render(root);
-  const ok = queue.filter((q) => q.state === 'ok');
-  if (ok.length && prefs.bundleZip && ok.length > 1) saveAll();
-  if (ok.length) toast(t('¡Listo!'));
+  if (queue.some((q) => q.state === 'ok')) toast(t('¡Listo!'));
 }

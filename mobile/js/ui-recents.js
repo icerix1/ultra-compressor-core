@@ -1,51 +1,65 @@
-// Pestaña "Recientes": historial de archivos comprimidos, guardado en el teléfono
-import { h, fmtSize, KIND_ICON, saveBlob, shareBlob, canShareFiles, toast } from './util.js';
+// Pestaña "Archivos recientes": tabla Nombre / Tamaño / Modificado con Buscar, Ordenar y Filtrar, y marco "Acciones"
+import { h, tb, lf, menu, fmtSize, kindGroup, saveBlob, shareBlob, canShareFiles, toast, native } from './util.js';
 import { recentsAll, recentsDelete, recentsClear } from './store.js';
 import { t } from './i18n.js';
 
-let root = null, all = [], query = '', type = 'all', sort = 'date';
+let root = null, all = [], query = '', type = 'all', sortKey = 'modified', sortDir = 'desc', selId = null;
 
 export async function onShow() { all = await recentsAll(); draw(); }
 export function render(el) { root = el; draw(); }
 
+const fmtDate = (d) => new Date(d).toLocaleString(undefined, { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+function visible() {
+  const q = query.trim().toLowerCase();
+  const list = all.filter((e) => {
+    const g = kindGroup(e.kind);
+    const okType = type === 'all' || (type === 'other' ? e.kind === 'other' : type === 'doc' ? g === 'doc' && e.kind !== 'other' : g === type);
+    return okType && (!q || e.name.toLowerCase().includes(q));
+  });
+  const key = { name: (e) => e.name.toLowerCase(), size: (e) => e.size, modified: (e) => e.date }[sortKey];
+  list.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0) * (sortDir === 'asc' ? 1 : -1));
+  return list;
+}
+
+function tbody() {
+  return h('tbody', null, visible().map((e) => h('tr', { class: e.id === selId ? 'sel' : '', onclick: () => { selId = e.id; draw(); } },
+    h('td', { title: e.name }, e.name), h('td', { class: 'num' }, fmtSize(e.size)), h('td', { class: 'num' }, fmtDate(e.date)))));
+}
+
 function draw() {
   if (!root) return;
-  const q = query.trim().toLowerCase();
-  let list = all.filter((e) => (type === 'all' || e.kind === type) && (!q || e.name.toLowerCase().includes(q)));
-  const saved = (e) => (e.origSize || 0) - (e.size || 0);
-  if (sort === 'size') list.sort((a, b) => b.size - a.size);
-  else if (sort === 'saving') list.sort((a, b) => saved(b) - saved(a));
-  else if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name));
-  const total = all.reduce((s, e) => s + Math.max(0, saved(e)), 0);
-  const fmtDate = (d) => new Date(d).toLocaleString(undefined, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-  const sel = (value, set, options) => h('select', { class: 'field grow', onchange: (e) => { set(e.target.value); draw(); } },
-    options.map(([v, l]) => h('option', { value: v, selected: v === value }, t(l))));
+  const sel = all.find((e) => e.id === selId) || null;
+  const setSort = (k, d) => { if (k) sortKey = k; if (d) sortDir = d; draw(); };
+  const setType = (v) => { type = v; draw(); };
+  const search = h('input', { class: 'entry grow', type: 'search', value: query, 'aria-label': t('Buscar:'),
+    oninput: (e) => { query = e.target.value; root.querySelector('tbody').replaceWith(tbody()); } });
 
-  const search = h('input', { class: 'field', type: 'search', placeholder: t('Buscar…'), value: query, oninput: (e) => { query = e.target.value; drawList(); } });
-  const listEl = h('div', { class: 'list' });
-  const drawList = () => { const s = root.querySelector('input[type=search]'); draw(); const n = root.querySelector('input[type=search]'); if (s && n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } };
+  const left = h('div', { class: 'left' },
+    h('div', null, t('Archivos comprimidos recientemente:')),
+    h('div', { class: 'row' }, h('span', null, t('Buscar:')), search,
+      menu(t('Ordenar ▾'), [[t('Nombre'), () => setSort('name')], [t('Tamaño'), () => setSort('size')], [t('Modificado'), () => setSort('modified')], null,
+        [t('Ascendente'), () => setSort(null, 'asc')], [t('Descendente'), () => setSort(null, 'desc')]]),
+      menu(t('Filtrar ▾'), [[t('Todos'), () => setType('all')], [t('Videos'), () => setType('video')], [t('Imágenes'), () => setType('image')],
+        [t('Documentos'), () => setType('doc')], [t('Audio'), () => setType('audio')], [t('Otros'), () => setType('other')]])),
+    h('div', { class: 'tablebox' },
+      h('table', { class: 'grid' },
+        h('colgroup', null, h('col', { style: 'width:46%' }), h('col', { style: 'width:22%' }), h('col', { style: 'width:32%' })),
+        h('thead', null, h('tr', null, h('th', null, t('Nombre')), h('th', null, t('Tamaño')), h('th', null, t('Modificado')))),
+        tbody())));
 
-  listEl.append(...list.map((e) => h('div', { class: 'item' },
-    h('div', { class: 'head' },
-      h('div', { class: 'ico' }, KIND_ICON[e.kind] || '📁'),
-      h('div', { class: 'grow' },
-        h('div', { class: 'name' }, e.name),
-        h('div', { class: 'sub' }, `${fmtSize(e.origSize)} → ${fmtSize(e.size)} `, e.origSize > 0 && h('span', { class: 'badge' }, `−${Math.min(99, Math.max(0, Math.round((1 - e.size / e.origSize) * 100)))}%`)),
-        h('div', { class: 'sub' }, `${fmtDate(e.date)} · ${e.method || ''}`)),
-      h('button', { class: 'x', 'aria-label': t('Eliminar'), onclick: async () => { await recentsDelete(e.id); onShow(); } }, '✕')),
-    e.blob
-      ? h('div', { class: 'row' },
-        h('button', { class: 'btn small primary', onclick: () => saveBlob(e.blob, e.name) }, '⬇ ', t('Guardar')),
-        canShareFiles() && h('button', { class: 'btn small', onclick: async () => { if (!(await shareBlob(e.blob, e.name))) toast(t('No se pudo compartir')); } }, '↗ ', t('Compartir')))
-      : h('div', { class: 'sub' }, t('El archivo ya no está guardado (solo queda el registro).')))));
+  const where = sel ? (sel.blob ? (native ? 'Descargas/UltraCompresor' : t('Guardado en la app')) : t('El archivo ya no está guardado (solo queda el registro).')) : '-';
+  const right = h('div', { class: 'right' },
+    lf(t('Acciones'),
+      h('div', { class: 'info' }, `${t('Archivo:')} ${sel ? sel.name : '-'}`),
+      h('div', { class: 'info' }, `${t('Ubicación:')} ${where}`),
+      sel && sel.origSize > 0 && h('div', { class: 'info' }, `${fmtSize(sel.origSize)} → ${fmtSize(sel.size)} (−${Math.min(99, Math.max(0, Math.round((1 - sel.size / sel.origSize) * 100)))}%) · ${sel.method || ''}`),
+      h('div', { class: 'row center' },
+        tb(t('Guardar'), () => saveBlob(sel.blob, sel.name), { disabled: !(sel && sel.blob) }),
+        canShareFiles() && tb(t('Compartir'), async () => { if (!(await shareBlob(sel.blob, sel.name))) toast(t('No se pudo compartir')); }, { disabled: !(sel && sel.blob) }),
+        tb(t('Quitar'), async () => { await recentsDelete(sel.id); selId = null; onShow(); }, { disabled: !sel })),
+      h('div', { class: 'row center' },
+        tb(t('Limpiar'), async () => { if (confirm(t('¿Borrar todo el historial?'))) { await recentsClear(); selId = null; onShow(); } }, { disabled: !all.length }))));
 
-  root.replaceChildren(
-    h('div', { class: 'summary' }, t('Espacio ahorrado en total'), ': ', h('b', null, fmtSize(total)), h('div', { class: 'muted' }, `${all.length} ${t('archivo(s)')}`)),
-    search,
-    h('div', { class: 'row' },
-      sel(type, (v) => { type = v; }, [['all', 'Todos los tipos'], ['image', 'Imágenes'], ['video', 'Video'], ['audio', 'Audio'], ['pdf', 'PDF'], ['office', 'Documentos'], ['zip', 'ZIP'], ['other', 'Otros']]),
-      sel(sort, (v) => { sort = v; }, [['date', 'Más recientes'], ['saving', 'Mayor ahorro'], ['size', 'Más pesados'], ['name', 'Nombre']])),
-    list.length ? listEl : h('div', { class: 'muted center' }, t('No hay archivos recientes.')),
-    all.length ? h('button', { class: 'btn danger', onclick: async () => { if (confirm(t('¿Borrar todo el historial?'))) { await recentsClear(); onShow(); } } }, t('Borrar historial')) : null,
-  );
+  root.replaceChildren(h('div', { class: 'cols' }, left, right));
 }

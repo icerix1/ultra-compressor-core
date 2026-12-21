@@ -14,7 +14,7 @@ export function h(tag, attrs, ...kids) {
     else if (k in el && k !== 'list') el[k] = v;
     else el.setAttribute(k, v);
   }
-  for (const kid of kids.flat()) {
+  for (const kid of kids.flat(Infinity)) {
     if (kid == null || kid === false) continue;
     el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   }
@@ -29,10 +29,11 @@ export function fmtSize(b) {
   return (i === 0 ? b.toFixed(0) : b.toFixed(b >= 100 ? 0 : b >= 10 ? 1 : 2)) + ' ' + u[i];
 }
 
+/** mm:ss como en la app de escritorio (00:00) */
 export function fmtTime(s) {
   s = Math.max(0, Math.floor(Number(s) || 0));
   const m = Math.floor(s / 60), ss = String(s % 60).padStart(2, '0');
-  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${ss}` : `${String(m).padStart(2, '0')}:${ss}`;
 }
 
 export function extOf(name) {
@@ -65,6 +66,32 @@ export function kindOf(file) {
   if (t.startsWith('audio/')) return 'audio';
   if (t.startsWith('text/')) return 'text';
   return 'other';
+}
+
+/** Nombre del tipo como lo muestra la app de escritorio. */
+export function kindGroup(kind) {
+  return kind === 'image' ? 'image' : kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'doc';
+}
+export const GROUP_NAME = { image: 'Imagen', video: 'Video', audio: 'Audio', doc: 'Documento' };
+
+/** Botón de solo texto. */
+export const tb = (label, onclick, attrs = {}) => h('button', { class: 'tb', onclick, ...attrs }, label);
+
+/** Marco con título (Labelframe). */
+export const lf = (title, ...kids) => h('div', { class: 'lf' }, h('div', { class: 'lf-title' }, title), h('div', { class: 'lf-body' }, kids));
+
+/** Menú desplegable: items = [[texto, fn], null (separador), ...] */
+export function menu(label, items) {
+  const list = h('div', { class: 'menu-list', hidden: true });
+  const close = () => { list.hidden = true; document.removeEventListener('pointerdown', outside, true); };
+  const outside = (e) => { if (!box.contains(e.target)) close(); };
+  for (const it of items) {
+    if (!it) { list.append(h('hr')); continue; }
+    list.append(h('button', { onclick: () => { close(); it[1](); } }, it[0]));
+  }
+  const btn = tb(label, () => { if (list.hidden) { list.hidden = false; document.addEventListener('pointerdown', outside, true); } else close(); });
+  const box = h('div', { class: 'menu' }, btn, list);
+  return box;
 }
 
 export const KIND_ICON = { image: '🖼️', video: '🎬', audio: '🎵', pdf: '📕', office: '📄', zip: '🗜️', ultra: '📦', text: '📝', other: '📁' };

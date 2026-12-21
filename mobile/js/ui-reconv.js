@@ -1,5 +1,5 @@
 // Pestaña "Reconvertir": extraer .ultra / ZIP, cambiar contenedor de video, convertir imágenes
-import { h, fmtSize, kindOf, KIND_ICON, saveBlob, shareBlob, canShareFiles, pickFiles, toast } from './util.js';
+import { h, tb, lf, fmtSize, kindOf, saveBlob, shareBlob, canShareFiles, pickFiles, toast } from './util.js';
 import { t } from './i18n.js';
 import { unpackUltra, unzipAll, compressVideo, convertImage, zipMany } from './compress.js';
 
@@ -24,7 +24,7 @@ async function run(label, fn) {
 function actions() {
   if (!file) return [];
   const kind = kindOf(file);
-  const btn = (label, fn) => h('button', { class: 'btn', disabled: busy, onclick: () => run(t(label), fn) }, t(label));
+  const btn = (label, fn) => tb(t(label), () => run(t(label), fn), { disabled: busy });
   if (kind === 'ultra') return [btn('Extraer .ultra', () => unpackUltra(file))];
   if (kind === 'zip' || kind === 'office') return [btn('Extraer contenido', () => unzipAll(file))];
   if (kind === 'video') return [
@@ -43,23 +43,17 @@ export function render(el) { root = el; draw(); }
 
 function draw() {
   if (!root) return;
-  root.replaceChildren(
-    h('div', { class: 'card' },
-      h('h2', null, t('Reconversión')),
-      h('div', { class: 'muted' }, t('Recuperá el archivo original de un .ultra o un ZIP, cambiá el formato de un video o convertí una imagen.')),
-      h('div', { style: 'height:10px' }),
-      h('button', { class: 'btn primary big', disabled: busy, onclick: async () => { const f = await pickFiles({ multiple: false }); if (f[0]) { file = f[0]; outputs = []; logLines = []; draw(); } } }, '📂 ', t('Elegir archivo'))),
-    file && h('div', { class: 'item' },
-      h('div', { class: 'head' }, h('div', { class: 'ico' }, KIND_ICON[kindOf(file)]),
-        h('div', { class: 'grow' }, h('div', { class: 'name' }, file.name), h('div', { class: 'sub' }, fmtSize(file.size)))),
+  const one = outputs.length === 1 ? outputs[0] : null;
+  const left = h('div', { class: 'left' },
+    h('div', null, t('Recuperá el archivo original de un .ultra o un ZIP, cambiá el formato de un video o convertí una imagen.')),
+    h('div', { class: 'row' }, tb(t('Elegir archivo'), async () => { const f = await pickFiles({ multiple: false }); if (f[0]) { file = f[0]; outputs = []; logLines = []; draw(); } }, { disabled: busy })),
+    h('pre', { class: 'log' }, logLines.join('\n')));
+  const right = h('div', { class: 'right' },
+    lf(t('Acciones'),
+      h('div', { class: 'info' }, `${t('Archivo:')} ${file ? `${file.name} (${fmtSize(file.size)})` : '-'}`),
       h('div', { class: 'row' }, actions()),
-      busy && h('div', { class: 'bar pulse' }, h('i'))),
-    outputs.length ? h('div', { class: 'list' },
-      outputs.length > 1 && h('button', { class: 'btn', onclick: async () => saveBlob(await zipMany(outputs), 'extraido.zip') }, '⬇ ', t('Guardar todo')),
-      outputs.slice(0, 200).map((o) => h('div', { class: 'item' },
-        h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'name' }, o.name), h('div', { class: 'sub' }, fmtSize(o.blob.size))),
-          h('button', { class: 'btn small primary', onclick: () => saveBlob(o.blob, o.name.split('/').pop()) }, '⬇'),
-          canShareFiles() && h('button', { class: 'btn small', onclick: async () => { if (!(await shareBlob(o.blob, o.name.split('/').pop()))) toast(t('No se pudo compartir')); } }, '↗'))))) : null,
-    logLines.length ? h('div', { class: 'card' }, h('pre', { class: 'log' }, logLines.join('\n'))) : null,
-  );
+      outputs.length ? h('div', { class: 'row center' },
+        tb(t(one ? 'Guardar' : 'Guardar todo'), async () => (one ? saveBlob(one.blob, one.name.split('/').pop()) : saveBlob(await zipMany(outputs), 'extraido.zip'))),
+        one && canShareFiles() && tb(t('Compartir'), async () => { if (!(await shareBlob(one.blob, one.name.split('/').pop()))) toast(t('No se pudo compartir')); })) : null));
+  root.replaceChildren(h('div', { class: 'cols' }, left, right));
 }

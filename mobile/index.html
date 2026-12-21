@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' blob: data:; frame-src 'self' about: blob:; object-src 'none'; base-uri 'self'">
-<title>Ultra Compresor</title>
+<title>Compresor Ultra-IA Experimental</title>
 <meta name="description" content="Compresor de fotos, videos, audio, PDF y documentos que funciona en el celular, sin subir nada a internet.">
-<meta name="theme-color" content="#0078D4">
+<meta name="theme-color" content="#f5f6f8">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Ultra Compresor">
@@ -17,22 +17,18 @@
 </head>
 <body>
 <header class="top">
-  <img src="icons/icon.svg" alt="" width="28" height="28">
-  <h1>Ultra Compresor</h1>
-  <button id="btnInstall" class="chip" hidden></button>
-  <button id="btnLang" class="chip" aria-label="Idioma / Language"></button>
-  <button id="btnTheme" class="chip" aria-label="Tema">🎨</button>
+  <button id="btnInstall" class="tb" hidden></button>
+  <button id="btnLang" class="tb" aria-label="Idioma / Language"></button>
 </header>
-
+<nav class="tabs" id="tabs" role="tablist"></nav>
 <main>
   <section class="tab" id="tab-compress"></section>
   <section class="tab" id="tab-recents" hidden></section>
-  <section class="tab" id="tab-reconv" hidden></section>
-  <section class="tab" id="tab-media" hidden></section>
+  <section class="tab" id="tab-audio" hidden></section>
+  <section class="tab" id="tab-video" hidden></section>
   <section class="tab" id="tab-docs" hidden></section>
+  <section class="tab" id="tab-reconv" hidden></section>
 </main>
-
-<nav class="tabs" id="tabs" role="tablist"></nav>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>Esta aplicación necesita JavaScript.</noscript>
 <script type="module" src="js/app.js"></script>
