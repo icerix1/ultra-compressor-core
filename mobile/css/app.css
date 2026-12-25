@@ -81,6 +81,11 @@ input[type=range] { accent-color: #8a877f; height: 28px; min-width: 0; }
 .viewer iframe { width: 100%; height: 70vh; border: 0; }
 .log { background: var(--white); border: 1px solid var(--line); font: 13px/1.5 Consolas, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 90px; max-height: 200px; overflow-y: auto; margin: 0; padding: 6px 8px; }
 
+/* Cuadro de pregunta (messagebox) */
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
+.modal-box { background: var(--bg); border: 1px solid var(--line); box-shadow: 3px 4px 14px rgba(0,0,0,.3); padding: 18px 14px 8px; max-width: 420px; width: 100%; }
+.modal-msg { white-space: pre-line; overflow-wrap: anywhere; margin-bottom: 12px; text-align: center; }
+
 #toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
   background: #222; color: #fff; padding: 10px 16px; font-size: 14px; max-width: 88vw; transition: all .2s; z-index: 10; text-align: center; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }

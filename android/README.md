@@ -3,7 +3,8 @@
 App nativa para Android 10 o superior. Por dentro muestra la interfaz de `../mobile/` en un WebView,
 servida desde el propio APK, y agrega lo que una página no puede hacer:
 
-- Guarda los resultados en **Descargas/UltraCompresor** y abre el menú **Compartir** nativo.
+- Al tocar **Guardar**, las fotos y videos van a la **galería** (Pictures o Movies / UltraCompresor) y se abre la galería en el archivo guardado. Antes pregunta si querés **reemplazar el original**: si aceptás, Android pide su propia confirmación y borra el original (queda solo el comprimido). Si no se puede ubicar el original con certeza, no se borra nada y el comprimido queda como copia.
+- El resto de los archivos se guarda en **Descargas/UltraCompresor**. También abre el menú **Compartir** nativo.
 - Aparece en el menú **Compartir** de la galería, WhatsApp, Archivos, etc. para recibir archivos.
 - Mantiene la pantalla encendida mientras comprime.
 - **No se conecta a ningún servidor**: toda la interfaz sale del propio APK y el código bloquea cualquier

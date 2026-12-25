@@ -106,26 +106,26 @@ const blobToBase64 = (blob) => new Promise((res, rej) => {
   fr.readAsDataURL(blob);
 });
 
-/** Android: escribe el archivo en Descargas/UltraCompresor, de a bloques. */
-async function nativeWrite(blob, name, share) {
-  const id = native.begin(name, blob.type || '');
-  if (id < 0) return false;
+/** Android: escribe el archivo de a bloques. Devuelve el id del archivo guardado, o -1 si falla. */
+async function nativeWrite(blob, name, share, opts = {}) {
+  const id = opts.gallery ? native.beginGallery(name, opts.taken || 0) : native.begin(name, blob.type || '');
+  if (id < 0) return -1;
   const CHUNK = 3 * 256 * 1024; // múltiplo de 3: los bloques base64 se pueden concatenar
   try {
     for (let off = 0; off < blob.size; off += CHUNK) {
-      if (!native.append(id, await blobToBase64(blob.slice(off, off + CHUNK)))) return false;
+      if (!native.append(id, await blobToBase64(blob.slice(off, off + CHUNK)))) return -1;
     }
-    return !!native.finish(id, !!share);
+    return native.finish(id, !!share) ? id : -1;
   } catch {
     native.abort(id);
-    return false;
+    return -1;
   }
 }
 
-/** Guarda un archivo. Devuelve true si se pudo. */
+/** Guarda un archivo (Descargas en Android, descarga del navegador en la web). Devuelve true si se pudo. */
 export async function saveBlob(blob, name) {
   if (native) {
-    const ok = await nativeWrite(blob, name, false);
+    const ok = (await nativeWrite(blob, name, false)) >= 0;
     toast(ok ? `${t('Guardado en Descargas/UltraCompresor')}: ${name}` : t('No se pudo guardar el archivo'));
     return ok;
   }
@@ -134,6 +134,59 @@ export async function saveBlob(blob, name) {
   document.body.append(a);
   a.click();
   setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 30000);
+  return true;
+}
+
+/** Cuadro de pregunta. buttons = [[valor, texto], ...]; devuelve el valor elegido (null si se cierra). */
+export function ask(message, buttons) {
+  return new Promise((resolve) => {
+    const done = (v) => { overlay.remove(); resolve(v); };
+    const overlay = h('div', { class: 'modal', onclick: (e) => { if (e.target === overlay) done(null); } },
+      h('div', { class: 'modal-box', role: 'dialog', 'aria-modal': 'true' },
+        h('div', { class: 'modal-msg' }, message),
+        h('div', { class: 'row center' }, buttons.map(([value, label]) => tb(label, () => done(value))))));
+    document.body.append(overlay);
+  });
+}
+
+const isGalleryMedia = (blob) => /^(image|video)\//.test(blob.type || '');
+
+/**
+ * Guarda resultados de compresión. items = [{blob, name, orig: {name, size, lastModified}}].
+ * En la app Android, las fotos y videos van a la galería: pregunta si reemplazar el original
+ * (Android pide su propia confirmación antes de borrarlo) y abre la galería en el archivo guardado.
+ */
+export async function saveResults(items) {
+  const media = items.filter((it) => isGalleryMedia(it.blob));
+  if (!native || !native.beginGallery || !media.length) {
+    for (const it of items) { await saveBlob(it.blob, it.name); if (items.length > 1) await new Promise((r) => setTimeout(r, 350)); }
+    return true;
+  }
+  const replaceable = media.filter((it) => it.orig && it.orig.name && it.orig.size > 0);
+  let choice = 'copy';
+  if (replaceable.length && native.canReplace()) {
+    const what = media.length === 1 ? media[0].orig.name : `${media.length} ${t('archivo(s)')}`;
+    choice = await ask(`${t('¿Reemplazar el original por el comprimido?')}\n${what}`,
+      [['replace', t('Reemplazar')], ['copy', t('Guardar copia')], [null, t('Cancelar')]]);
+    if (!choice) return false;
+  }
+  let lastId = -1, failed = 0;
+  for (const it of items) {
+    if (!isGalleryMedia(it.blob)) { if ((await nativeWrite(it.blob, it.name, false)) < 0) failed++; continue; }
+    const id = await nativeWrite(it.blob, it.name, false, { gallery: true, taken: (it.orig && it.orig.lastModified) || 0 });
+    if (id < 0) { failed++; it.failed = true; } else lastId = id;
+  }
+  if (failed || lastId < 0) toast(t('No se pudo guardar el archivo'));
+  if (lastId < 0) return false;
+  if (choice === 'replace') {
+    // Solo se borran los originales cuyo comprimido se guardó bien
+    const list = replaceable.filter((it) => !it.failed).map((it) => ({ name: it.orig.name, size: it.orig.size }));
+    native.replaceOriginals(JSON.stringify(list), lastId, JSON.stringify([
+      t('Original reemplazado por el comprimido'), t('Se conservó el original; el comprimido quedó guardado aparte'),
+      t('No se encontró el original en la galería: el comprimido quedó guardado como copia')]));
+  } else {
+    native.view(lastId);
+  }
   return true;
 }
 
@@ -146,7 +199,7 @@ export function canShareFiles() {
 
 /** Abre el menú "Compartir" del teléfono. Devuelve false si no se pudo. */
 export async function shareBlob(blob, name) {
-  if (native) return nativeWrite(blob, name, true);
+  if (native) return (await nativeWrite(blob, name, true)) >= 0;
   try {
     const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
     if (!navigator.canShare || !navigator.canShare({ files: [file] })) return false;

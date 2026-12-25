@@ -1,5 +1,5 @@
 // Pestaña "Archivos recientes": tabla Nombre / Tamaño / Modificado con Buscar, Ordenar y Filtrar, y marco "Acciones"
-import { h, tb, lf, menu, fmtSize, kindGroup, saveBlob, shareBlob, canShareFiles, toast, native } from './util.js';
+import { h, tb, lf, menu, fmtSize, kindGroup, saveResults, shareBlob, canShareFiles, toast, native } from './util.js';
 import { recentsAll, recentsDelete, recentsClear } from './store.js';
 import { t } from './i18n.js';
 
@@ -48,14 +48,14 @@ function draw() {
         h('thead', null, h('tr', null, h('th', null, t('Nombre')), h('th', null, t('Tamaño')), h('th', null, t('Modificado')))),
         tbody())));
 
-  const where = sel ? (sel.blob ? (native ? 'Descargas/UltraCompresor' : t('Guardado en la app')) : t('El archivo ya no está guardado (solo queda el registro).')) : '-';
+  const where = sel ? (sel.blob ? t('Guardado en la app') : t('El archivo ya no está guardado (solo queda el registro).')) : '-';
   const right = h('div', { class: 'right' },
     lf(t('Acciones'),
       h('div', { class: 'info' }, `${t('Archivo:')} ${sel ? sel.name : '-'}`),
       h('div', { class: 'info' }, `${t('Ubicación:')} ${where}`),
       sel && sel.origSize > 0 && h('div', { class: 'info' }, `${fmtSize(sel.origSize)} → ${fmtSize(sel.size)} (−${Math.min(99, Math.max(0, Math.round((1 - sel.size / sel.origSize) * 100)))}%) · ${sel.method || ''}`),
       h('div', { class: 'row center' },
-        tb(t('Guardar'), () => saveBlob(sel.blob, sel.name), { disabled: !(sel && sel.blob) }),
+        tb(t('Guardar'), () => saveResults([{ blob: sel.blob, name: sel.name, orig: { name: sel.origName, size: sel.origSize, lastModified: sel.origDate } }]), { disabled: !(sel && sel.blob) }),
         canShareFiles() && tb(t('Compartir'), async () => { if (!(await shareBlob(sel.blob, sel.name))) toast(t('No se pudo compartir')); }, { disabled: !(sel && sel.blob) }),
         tb(t('Quitar'), async () => { await recentsDelete(sel.id); selId = null; onShow(); }, { disabled: !sel })),
       h('div', { class: 'row center' },

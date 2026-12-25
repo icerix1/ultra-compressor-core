@@ -1,5 +1,8 @@
 // Idiomas: los textos se escriben en español y se traducen con esta tabla (igual que la app de escritorio)
 const EN = {
+  '¿Reemplazar el original por el comprimido?': 'Replace the original with the compressed file?', 'Reemplazar': 'Replace', 'Guardar copia': 'Save a copy',
+  'Original reemplazado por el comprimido': 'Original replaced by the compressed file', 'Se conservó el original; el comprimido quedó guardado aparte': 'The original was kept; the compressed file was saved separately',
+  'No se encontró el original en la galería: el comprimido quedó guardado como copia': 'Original not found in the gallery: the compressed file was saved as a copy',
   'Compresor Ultra-IA Experimental': 'Experimental Ultra-AI Compressor', 'Comprimir Experimental': 'Experimental Compress', 'Archivos recientes': 'Recent files',
   'Reproductor audio': 'Audio player', 'Reproductor Video': 'Video player', 'Lector documentos': 'Document reader',
   'Archivos para compresión experimental:': 'Files for experimental compression:', 'Agregar ▾': 'Add ▾', 'Archivos...': 'Files...', 'Fotos y videos...': 'Photos and videos...',

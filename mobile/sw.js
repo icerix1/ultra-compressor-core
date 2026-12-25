@@ -1,5 +1,5 @@
 // Service worker: deja la app disponible sin conexión y recibe archivos de "Compartir"
-const VERSION = 'ultra-v2';
+const VERSION = 'ultra-v3';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/util.js', 'js/store.js', 'js/i18n.js', 'js/compress.js',

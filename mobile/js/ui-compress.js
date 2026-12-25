@@ -1,6 +1,6 @@
 // Pestaña "Comprimir Experimental": misma disposición que la app de escritorio
 // (lista Archivo / Tamaño / Estado, marco "Opciones por tipo", "Iniciar Compresión" y barra de progreso)
-import { h, tb, lf, menu, fmtSize, kindOf, kindGroup, GROUP_NAME, saveBlob, shareBlob, canShareFiles, pickFiles, toast, native } from './util.js';
+import { h, tb, lf, menu, fmtSize, kindOf, kindGroup, GROUP_NAME, saveBlob, saveResults, shareBlob, canShareFiles, pickFiles, toast, native } from './util.js';
 import { prefs, savePrefs, recentsAdd } from './store.js';
 import { t } from './i18n.js';
 import { compressFile, zipMany } from './compress.js';
@@ -62,7 +62,7 @@ function optionsFrame() {
     one && one.state === 'err' && h('div', { class: 'info', style: 'margin-top:6px' }, `${t('Error')}: ${one.error}`),
     one && isDone(one) && h('div', { class: 'info', style: 'margin-top:6px' }, `${t('Resultado:')} ${one.state === 'ok' ? `${fmtSize(one.file.size)} → ${fmtSize(one.result.blob.size)} · ` : ''}${one.result.method}`),
     one && one.state === 'ok' && h('div', { class: 'row center' },
-      tb(t('Guardar'), () => saveBlob(one.result.blob, one.result.name)),
+      tb(t('Guardar'), () => saveResults([resultItem(one)])),
       canShareFiles() && tb(t('Compartir'), async () => { if (!(await shareBlob(one.result.blob, one.result.name))) toast(t('No se pudo compartir')); })));
 }
 
@@ -123,14 +123,16 @@ function refreshRow(q) {
   if (bar) bar.style.width = Math.round(overall() * 100) + '%';
 }
 
+const resultItem = (q) => ({ blob: q.result.blob, name: q.result.name, orig: { name: q.file.name, size: q.file.size, lastModified: q.file.lastModified } });
+
 async function saveAll() {
   const done = queue.filter((q) => q.state === 'ok');
-  if (done.length > 6) {
+  if (done.length > 6 && !native) {
     toast(t('Armando ZIP…'));
     const blob = await zipMany(done.map((q) => ({ name: q.result.name, blob: q.result.blob })));
     await saveBlob(blob, `ultra-compresor-${new Date().toISOString().slice(0, 10)}.zip`);
   } else {
-    for (const q of done) { await saveBlob(q.result.blob, q.result.name); await new Promise((r) => setTimeout(r, 350)); }
+    await saveResults(done.map(resultItem));
   }
 }
 
@@ -159,7 +161,7 @@ async function start() {
       q.result = r;
       q.state = r.kept ? 'kept' : 'ok';
       if (!r.kept) {
-        recentsAdd({ name: r.name, origName: q.file.name, kind: q.kind, origSize: q.file.size, size: r.blob.size, method: r.method, blob: r.blob });
+        recentsAdd({ name: r.name, origName: q.file.name, kind: q.kind, origSize: q.file.size, origDate: q.file.lastModified, size: r.blob.size, method: r.method, blob: r.blob });
       }
     } catch (e) {
       q.state = 'err';
