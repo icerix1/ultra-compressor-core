@@ -1,5 +1,16 @@
 // Idiomas: los textos se escriben en español y se traducen con esta tabla (igual que la app de escritorio)
 const EN = {
+  'Estimado': 'Estimate', 'ahorro': 'savings', 'tiempo': 'time', 'Falta aproximadamente': 'About', 'menos de 1 min': 'less than 1 min',
+  '¿Qué archivos agrego?': 'Which files should be added?', 'Tamaño:': 'Size:', 'Antigüedad:': 'Age:', 'Carpetas:': 'Folders:', 'Todas': 'All', 'Ninguna': 'None', 'Agregar': 'Add', 'Se agregan': 'Adding',
+  'Cualquier tamaño': 'Any size', 'Más de 500 KB': 'Over 500 KB', 'Más de 1 MB': 'Over 1 MB', 'Más de 5 MB': 'Over 5 MB', 'Más de 20 MB': 'Over 20 MB', 'Más de 100 MB': 'Over 100 MB',
+  'Cualquier fecha': 'Any date', 'Más de 1 mes': 'Older than 1 month', 'Más de 6 meses': 'Older than 6 months', 'Más de 1 año': 'Older than 1 year', 'Más de 2 años': 'Older than 2 years',
+  'fotos': 'photos', 'videos': 'videos', 'de audio': 'audio', 'documentos': 'documents', '(sin carpeta)': '(no folder)', 'Con esos filtros no queda ningún archivo': 'No files left with those filters',
+  '¿Cuándo borro los originales?': 'When should the originals be deleted?', 'Cada': 'Every', 'Todo al final': 'All at the end', 'Tocá para confirmar y liberar espacio': 'Tap to confirm and free up space',
+  'Por tandas va liberando espacio, pero la compresión espera tu confirmación cada vez. Al final conviene si lo dejás trabajando solo.': 'In batches it frees space as it goes, but compression waits for your confirmation each time. At the end is better if you leave it working alone.',
+  'Escanear documento': 'Scan document', 'Arrastrá las esquinas hasta los bordes de la hoja': 'Drag the corners to the edges of the page', 'Girar': 'Rotate', 'Toda la foto': 'Whole photo',
+  'Sacale una foto a cada hoja. Después se arma un PDF liviano.': 'Take a photo of each page. A small PDF is then built.', 'Blanco y negro (más liviano)': 'Black and white (smallest)', 'Gris': 'Greyscale', 'Color': 'Colour',
+  'Sacar foto': 'Take photo', 'Sacar otra foto': 'Take another photo', 'Elegir imagen': 'Choose image', 'Guardar PDF': 'Save PDF', 'Página': 'Page', 'Armando PDF…': 'Building PDF…',
+  'No se pudo abrir la foto': 'Could not open the photo', 'No se pudo armar el PDF': 'Could not build the PDF', 'Escaneo': 'Scan',
   'Comparar': 'Compare', 'Original': 'Original', 'Comprimido': 'Compressed', 'Cerrar': 'Close', 'Inicio': 'Start', 'Fin': 'End', 'Duración': 'Length',
   'Marcar inicio': 'Set start', 'Marcar fin': 'Set end', 'Aceptar': 'OK', 'Quitar recorte': 'Remove trim', 'Recortar video...': 'Trim video...', 'Completo': 'Full length', 'Recortado': 'Trimmed',
   'guardado': 'saved', 'se muestran': 'showing', 'Buscar en el teléfono ▾': 'Find on phone ▾', 'Todo: fotos, videos y audio': 'Everything: photos, videos and audio',

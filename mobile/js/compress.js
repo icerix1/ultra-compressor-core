@@ -154,6 +154,45 @@ export async function compressImage(file, opts) {
 const BPP = { high: 0.1, balanced: 0.07, max: 0.045 }; // bits por píxel y por cuadro (H.264)
 const AUDIO_BR = { high: 160e3, balanced: 112e3, max: 64e3 };
 
+/**
+ * Estimación rápida (sin leer el archivo) de cuánto va a pesar el comprimido. Es aproximada.
+ * f: File u objeto liviano con {name, size} y, si viene del teléfono, dev.{dur (ms), w, h}.
+ */
+export function estimateSize(f, kind, opts) {
+  const e = extOf(f.name), lv = opts.level || 'balanced';
+  let ratio = 0.8;
+  if (kind === 'image') {
+    if (['jpg', 'jpeg'].includes(e)) ratio = opts.imgFormat === 'png' ? 1 : { high: 0.7, balanced: 0.5, max: 0.35 }[lv];
+    else if (['png', 'bmp', 'tif', 'tiff'].includes(e)) ratio = opts.imgFormat === 'png' ? 0.9 : 0.55;
+    else ratio = 0.9; // webp, heic, avif: ya vienen comprimidas
+  } else if (kind === 'video') {
+    const action = opts.videoAction || 'ai_best';
+    if (action === 'mp4_solo' || action === 'mkv_solo') return f.size;
+    const d = f.dev || {};
+    ratio = { high: 0.75, balanced: 0.6, max: 0.45 }[lv];
+    if (d.dur > 0 && d.w > 0 && d.h > 0) {
+      // Misma cuenta que hace compressVideo
+      const dur = d.dur / 1000, srcTotal = (f.size * 8) / dur, srcAudio = Math.min(128e3, srcTotal * 0.2);
+      const scale = Math.min(1, (lv === 'max' ? 720 : 1080) / Math.min(d.w, d.h));
+      const ideal = d.w * d.h * scale * scale * 30 * (BPP[lv] || BPP.balanced) * (action === 'ai_best' ? 0.65 : 1);
+      const first = { high: 0.75, balanced: 0.62, max: 0.48 }[lv] || 0.62;
+      const bitrate = Math.max(80e3, Math.min(ideal, (srcTotal - srcAudio) * first));
+      return Math.round(Math.min(f.size * 0.9, ((bitrate + Math.min(srcAudio, AUDIO_BR[lv] || AUDIO_BR.balanced)) * dur) / 8));
+    }
+  } else if (kind === 'audio') {
+    ratio = ['wav', 'flac', 'wma'].includes(e) ? 0.12 : ['ogg', 'oga', 'opus', 'amr'].includes(e) ? 1 : 0.75;
+  } else if (kind === 'pdf') {
+    ratio = opts.pdfMode === 'raster' ? 0.5 : 0.92;
+  } else if (kind === 'office' || kind === 'zip') {
+    ratio = 0.9;
+  } else if (kind === 'ultra') {
+    ratio = 1;
+  } else {
+    ratio = 0.4;
+  }
+  return Math.round(f.size * ratio);
+}
+
 async function firstEncodable(M, codecs) {
   for (const c of codecs) { try { if (await M.canEncode(c)) return c; } catch { /* seguir */ } }
   return null;

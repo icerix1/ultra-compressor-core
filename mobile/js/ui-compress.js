@@ -3,13 +3,14 @@
 import { h, tb, lf, menu, fmtSize, fmtTime, kindOf, kindGroup, GROUP_NAME, saveBlob, saveResults, nativeWrite, ask, shareBlob, canShareFiles, pickFiles, toast, native } from './util.js';
 import { prefs, savePrefs, recentsAdd } from './store.js';
 import { t } from './i18n.js';
-import { compressFile, zipMany } from './compress.js';
-import { compareDialog, trimDialog, canScan, scanDevice, loadDeviceFile, deleteDeviceFiles, rememberNoGain } from './ui-extra.js';
+import { compressFile, zipMany, estimateSize } from './compress.js';
+import { compareDialog, trimDialog, canScan, scanDevice, loadDeviceFile, deleteDeviceFiles, rememberNoGain, filterDialog, secondsFor, learnSpeed, fmtDuration } from './ui-extra.js';
 
 let root = null;
 // {id, file, kind, state:'wait'|'run'|'ok'|'err'|'kept', progress, result, outSize, error, trim, saved}
 // file es un File, o (búsqueda en el teléfono) un objeto liviano {name, size, type, lastModified, dev} que se lee al comprimir.
 let queue = [];
+const BATCH = 1024 ** 3; // reemplazo por tandas: cada cuánto se borran originales
 const MAX_ROWS = 250; // con miles de archivos solo se dibuja una ventana de la lista
 let selected = new Set();
 let running = false, cancel = false, seq = 0;
@@ -48,8 +49,31 @@ const LEVELS = ['Nivel:', 'level', [['high', 'Alta calidad'], ['balanced', 'Equi
 function radioGroup([title, key, options]) {
   return h('div', { class: 'group' }, h('div', null, t(title)),
     options.map(([value, label]) => h('label', { class: 'radio' },
-      h('input', { type: 'radio', name: 'opt-' + key, checked: prefs[key] === value, disabled: running, onchange: () => { prefs[key] = value; savePrefs(); } }),
+      h('input', { type: 'radio', name: 'opt-' + key, checked: prefs[key] === value, disabled: running, onchange: () => { prefs[key] = value; savePrefs(); updateEstimate(); } }),
       t(label))));
+}
+
+const currentOpts = () => ({
+  level: prefs.level, imgFormat: prefs.imgFormat, imgMax: 0, videoAction: prefs.videoAction, videoMax: 0, audioFormat: prefs.audioFormat,
+  pdfMode: prefs.docMode === 'raster' ? 'raster' : 'lossless', forceUltra: prefs.docMode === 'ultra', otherMode: 'zip',
+});
+
+/** Antes de empezar: ahorro y tiempo estimados de lo pendiente. Durante la compresión: cuánto falta. */
+function estimateText() {
+  const opts = currentOpts();
+  let orig = 0, out = 0, secs = 0;
+  for (const q of queue) {
+    if (q.state === 'run') { secs += secondsFor(q.kind, q.file.size) * (1 - q.progress); continue; }
+    if (q.state !== 'wait') continue;
+    orig += q.file.size; out += Math.min(q.file.size, estimateSize(q.file, q.kind, opts)); secs += secondsFor(q.kind, q.file.size);
+  }
+  if (running) return secs > 0 ? `${t('Falta aproximadamente')} ${fmtDuration(secs)}` : '';
+  if (!orig) return '';
+  return `${t('Estimado')}: ${t('ahorro')} ~${fmtSize(orig - out)} (${pct(orig, out)}%) · ${t('tiempo')} ~${fmtDuration(secs)}`;
+}
+function updateEstimate() {
+  const el = root && root.querySelector('#estimate');
+  if (el) el.textContent = estimateText();
 }
 
 function optionsFrame() {
@@ -139,6 +163,7 @@ export function render(el) {
         ? tb(t('Cancelar'), () => { cancel = true; toast(t('Se detiene al terminar el archivo actual')); })
         : tb(t('Iniciar Compresión'), start, { id: 'btnStart', disabled: !pending })),
     h('div', { class: 'pbar', id: 'pbar' }, h('i', { style: `width:${Math.round(overall() * 100)}%` })),
+    h('div', { class: 'center', id: 'estimate', style: 'margin-top:6px' }, estimateText()),
     done.length && !running ? h('div', { class: 'center', id: 'summary', style: 'margin-top:6px' },
       `${t('Ahorro total')}: ${fmtSize(orig - out)} (${pct(orig, out)}%) · ${fmtSize(orig)} → ${fmtSize(out)}`) : null,
     saved.length > 1 && !running ? h('div', { class: 'row center' }, tb(t('Guardar todo'), saveAll)) : null);
@@ -151,6 +176,7 @@ function refreshRow(q) {
   if (old) old.replaceWith(rowEl(q));
   const bar = root && root.querySelector('#pbar > i');
   if (bar) bar.style.width = Math.round(overall() * 100) + '%';
+  updateEstimate();
 }
 
 /** App Android: agrega a la lista todo lo que el teléfono tiene de los tipos que la app sabe comprimir. */
@@ -160,7 +186,12 @@ async function scan(kinds) {
   const { files, denied, cancelled } = await scanDevice(kinds);
   if (cancelled) return;
   const have = new Set(queue.filter((q) => q.file.dev).map((q) => q.file.dev.key));
-  const fresh = files.filter((f) => !have.has(f.dev.key));
+  let fresh = files.filter((f) => !have.has(f.dev.key));
+  if (fresh.length) {
+    fresh = await filterDialog(fresh); // tamaño mínimo, antigüedad y carpetas
+    if (!fresh) return;
+    if (!fresh.length) { toast(t('Con esos filtros no queda ningún archivo')); return; }
+  }
   if (!fresh.length) {
     toast(t(denied ? 'Sin permiso para ver los archivos del teléfono' : files.length ? 'Esos archivos ya están en la lista' : 'No se encontraron archivos para comprimir'));
     return;
@@ -189,7 +220,7 @@ async function start() {
   if (running) return;
   // Archivos encontrados en el teléfono: cada comprimido se guarda solo (no entrarían todos en memoria)
   const dev = queue.filter((q) => q.state === 'wait' && q.file.dev);
-  let devMode = 'copy';
+  let devMode = 'copy', batches = false;
   if (dev.length) {
     const lines = [`${dev.length} ${t('archivo(s) del teléfono')} (${fmtSize(dev.reduce((s, q) => s + q.file.size, 0))}).`,
       t('Cada comprimido se guarda solo al terminar. ¿Qué hago con los originales?')];
@@ -197,16 +228,20 @@ async function start() {
     const canReplace = native.canReplace() && dev.some((q) => !q.file.dev.doc);
     devMode = await ask(lines.join('\n'), [canReplace && ['replace', t('Reemplazar')], ['copy', t('Conservar')], [null, t('Cancelar')]].filter(Boolean));
     if (!devMode) return;
+    // Mucho para borrar: por tandas se libera espacio durante el proceso (hace falta si el teléfono está lleno)
+    if (devMode === 'replace' && dev.reduce((s, q) => s + q.file.size, 0) > BATCH) {
+      const when = await ask(`${t('¿Cuándo borro los originales?')}\n${t('Por tandas va liberando espacio, pero la compresión espera tu confirmación cada vez. Al final conviene si lo dejás trabajando solo.')}`,
+        [['batch', `${t('Cada')} ${fmtSize(BATCH)}`], ['end', t('Todo al final')], [null, t('Cancelar')]]);
+      if (!when) return;
+      batches = when === 'batch';
+    }
   }
   running = true; cancel = false;
   let lock = null;
   try { lock = await navigator.wakeLock?.request('screen'); } catch { /* no disponible */ }
   try { native?.keepAwake(true); } catch { /* ignorar */ }
   render(root);
-  const opts = {
-    level: prefs.level, imgFormat: prefs.imgFormat, imgMax: 0, videoAction: prefs.videoAction, videoMax: 0, audioFormat: prefs.audioFormat,
-    pdfMode: prefs.docMode === 'raster' ? 'raster' : 'lossless', forceUltra: prefs.docMode === 'ultra', otherMode: 'zip',
-  };
+  const opts = currentOpts();
   // Aviso de avance (app Android): notificación, y sigue trabajando aunque salgas de la app
   const total = queue.filter((q) => q.state === 'wait').length;
   let n = 0, lastNote = 0;
@@ -217,13 +252,26 @@ async function start() {
     try { native.work(`${n}/${total} · ${q.file.name}`, Math.round(overall() * 100)); } catch { /* ignorar */ }
   };
   const toDelete = [];
-  let saveFails = 0;
+  let saveFails = 0, waitingBytes = 0, deleted = 0, declined = false;
+  // Borra los originales ya comprimidos y guardados (Android pide confirmación; con la app en segundo plano espera a que vuelvas)
+  const flush = async (q) => {
+    if (devMode !== 'replace' || declined || !toDelete.length) return false;
+    try { if (!native.isForeground()) native.work(t('Tocá para confirmar y liberar espacio'), Math.round(overall() * 100)); } catch { /* ignorar */ }
+    const ids = toDelete.splice(0);
+    const n = await deleteDeviceFiles(ids);
+    deleted += n; waitingBytes = 0;
+    if (n < ids.length) declined = true; // dijo que no: no se vuelve a preguntar
+    if (q) note(q, true);
+    return n > 0;
+  };
+  const saveDev = (q, r) => nativeWrite(r.blob, r.name, false, { gallery: true, taken: q.file.lastModified });
   for (const q of queue) {
     if (cancel) break;
     if (q.state !== 'wait') continue;
     n++;
     q.state = 'run'; q.progress = 0; refreshRow(q); note(q, true);
     let last = 0;
+    const t0 = performance.now();
     try {
       const file = q.file.dev ? await loadDeviceFile(q.file) : q.file;
       const r = await compressFile(file, { ...opts, trim: q.trim }, (p) => {
@@ -234,12 +282,14 @@ async function start() {
       q.result = r;
       q.outSize = r.kept ? q.file.size : r.blob.size;
       q.state = r.kept ? 'kept' : 'ok';
+      learnSpeed(q.kind, q.file.size, (performance.now() - t0) / 1000);
       if (q.file.dev) {
         if (r.kept) {
           rememberNoGain(q.file);
-        } else if ((await nativeWrite(r.blob, r.name, false, { gallery: true, taken: q.file.lastModified })) >= 0) {
+        } else if ((await saveDev(q, r)) >= 0 || ((await flush(q)) && (await saveDev(q, r)) >= 0)) { // sin espacio: libera y reintenta
           q.saved = true; saveFails = 0;
-          if (!q.file.dev.doc) toDelete.push(q.file.dev.id);
+          if (!q.file.dev.doc) { toDelete.push(q.file.dev.id); waitingBytes += q.file.size; }
+          if (batches && waitingBytes >= BATCH) await flush(q);
         } else {
           q.state = 'err'; q.error = t('No se pudo guardar el archivo');
           if (++saveFails >= 3) { cancel = true; toast(t('No se puede guardar: ¿queda espacio en el teléfono? Se detuvo la compresión')); }
@@ -263,8 +313,8 @@ async function start() {
   try { native?.workDone?.(`${t('¡Listo!')} ${t('Ahorro total')}: ${fmtSize(orig - out)} (${pct(orig, out)}%)`); } catch { /* ignorar */ }
   if (queue.some((q) => q.state === 'ok')) toast(t('¡Listo!'));
   // Reemplazo: recién ahora, con los comprimidos ya guardados, se borran los originales (Android pide confirmación)
-  if (devMode === 'replace' && toDelete.length) {
-    const deleted = await deleteDeviceFiles(toDelete);
+  if (devMode === 'replace' && (toDelete.length || deleted)) {
+    await flush(null);
     toast(deleted ? `${deleted} ${t('originales reemplazados por su versión comprimida')}` : t('Se conservaron los originales; los comprimidos quedaron guardados aparte'));
   }
 }

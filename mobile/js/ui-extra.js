@@ -1,5 +1,5 @@
 // Ventanas extra de "Comprimir": comparar original / comprimido, recortar video, y búsqueda en el teléfono (app Android)
-import { h, tb, fmtSize, fmtTime, kindOf, native, openModal } from './util.js';
+import { h, tb, fmtSize, fmtTime, kindOf, kindGroup, native, openModal } from './util.js';
 import { t } from './i18n.js';
 
 /** Muestra original y comprimido para decidir antes de guardar. kind: 'image' | 'video'. */
@@ -101,7 +101,7 @@ export async function scanDevice(kinds) {
   const s = skipSet();
   const files = [];
   for (const it of res.items || []) {
-    const f = { name: it.name, size: it.size, type: it.type || '', lastModified: it.date || 0, dev: { id: it.id, key: it.key, url: it.url, doc: !!it.doc } };
+    const f = { name: it.name, size: it.size, type: it.type || '', lastModified: it.date || 0, dev: { id: it.id, key: it.key, url: it.url, doc: !!it.doc, path: String(it.path || '').replace(/\/+$/, ''), dur: it.dur || 0, w: it.w || 0, h: it.h || 0 } };
     if (!allowed.includes(kindOf(f)) || s.has(`${f.name}|${f.size}`)) continue;
     files.push(f);
   }
@@ -127,4 +127,73 @@ export async function deleteDeviceFiles(ids) {
     if ((await wait) === 'ultra-deleted-ok') deleted += part.length; else break;
   }
   return deleted;
+}
+
+// ------------------------------------------------------------ Filtros de la búsqueda
+const FILTER_KEY = 'ultra.filter.v1';
+const SIZES = [[0, 'Cualquier tamaño'], [500e3, 'Más de 500 KB'], [1e6, 'Más de 1 MB'], [5e6, 'Más de 5 MB'], [20e6, 'Más de 20 MB'], [100e6, 'Más de 100 MB']];
+const AGES = [[0, 'Cualquier fecha'], [30, 'Más de 1 mes'], [182, 'Más de 6 meses'], [365, 'Más de 1 año'], [730, 'Más de 2 años']];
+
+/** Deja elegir qué se agrega de lo encontrado: tamaño mínimo, antigüedad y carpetas. Devuelve la lista filtrada, o null. */
+export function filterDialog(files) {
+  return new Promise((resolve) => {
+    let f = { min: 0, age: 0, off: [] };
+    try { Object.assign(f, JSON.parse(localStorage.getItem(FILTER_KEY) || '{}')); } catch { /* usar valores por defecto */ }
+    const off = new Set(f.off || []);
+    const folderOf = (x) => x.dev.path || t('(sin carpeta)');
+    const folders = new Map();
+    for (const x of files) { const k = folderOf(x), v = folders.get(k) || { n: 0, size: 0 }; v.n++; v.size += x.size; folders.set(k, v); }
+    const list = [...folders.entries()].sort((a, b) => b[1].size - a[1].size);
+    const pass = () => {
+      const limit = f.age ? Date.now() - f.age * 864e5 : 0;
+      return files.filter((x) => x.size >= f.min && (!limit || !x.lastModified || x.lastModified <= limit) && !off.has(folderOf(x)));
+    };
+    const summary = h('div', { class: 'center', id: 'filterSummary', style: 'margin:8px 0;font-weight:700' });
+    const update = () => {
+      const r = pass();
+      const kinds = {};
+      for (const x of r) { const g = kindGroup(kindOf(x)); kinds[g] = (kinds[g] || 0) + 1; }
+      const names = { image: 'fotos', video: 'videos', audio: 'de audio', doc: 'documentos' };
+      const detail = Object.entries(kinds).map(([g, n]) => `${n} ${t(names[g])}`).join(', ');
+      summary.textContent = `${t('Se agregan')} ${r.length} ${t('archivo(s)')} · ${fmtSize(r.reduce((s, x) => s + x.size, 0))}${detail ? ` (${detail})` : ''}`;
+    };
+    const select = (options, key) => h('select', { onchange: (e) => { f[key] = +e.target.value; update(); } },
+      options.map(([v, label]) => h('option', { value: v, selected: f[key] === v }, t(label))));
+    const boxes = list.map(([name, v]) => h('label', null,
+      h('input', { type: 'checkbox', checked: !off.has(name), onchange: (e) => { if (e.target.checked) off.delete(name); else off.add(name); update(); } }),
+      `${name} (${v.n} · ${fmtSize(v.size)})`));
+    const setAll = (on) => { list.forEach(([name], i) => { if (on) off.delete(name); else off.add(name); boxes[i].firstChild.checked = on; }); update(); };
+    const finish = (v) => {
+      if (v) { try { localStorage.setItem(FILTER_KEY, JSON.stringify({ min: f.min, age: f.age, off: [...off].slice(0, 300) })); } catch { /* ignorar */ } }
+      resolve(v); close();
+    };
+    const close = openModal(h('div', null,
+      h('div', { class: 'title' }, t('¿Qué archivos agrego?')),
+      h('div', { class: 'row', style: 'margin-top:6px' }, h('span', null, t('Tamaño:')), select(SIZES, 'min')),
+      h('div', { class: 'row', style: 'margin-top:6px' }, h('span', null, t('Antigüedad:')), select(AGES, 'age')),
+      h('div', { class: 'row', style: 'margin-top:6px' }, h('span', { class: 'grow' }, t('Carpetas:')), tb(t('Todas'), () => setAll(true)), tb(t('Ninguna'), () => setAll(false))),
+      h('div', { class: 'filter-folders' }, boxes),
+      summary,
+      h('div', { class: 'row center' }, tb(t('Agregar'), () => finish(pass()), { id: 'filterOk' }), tb(t('Cancelar'), () => finish(null)))),
+      { wide: true, onclose: () => resolve(null) });
+    update();
+  });
+}
+
+// ------------------------------------------------------------ Tiempo estimado
+// Velocidad (bytes de original por segundo) por tipo; se va ajustando con lo que tarda este teléfono
+const SPEED_KEY = 'ultra.speed.v1';
+const speed = { image: 3e6, video: 2e6, audio: 8e6, doc: 4e6 };
+try { Object.assign(speed, JSON.parse(localStorage.getItem(SPEED_KEY) || '{}')); } catch { /* usar valores por defecto */ }
+export const secondsFor = (kind, bytes) => bytes / (speed[kindGroup(kind)] || 3e6);
+export function learnSpeed(kind, bytes, secs) {
+  if (!(secs > 0.05) || !(bytes > 0)) return;
+  const g = kindGroup(kind);
+  speed[g] = Math.max(2e4, speed[g] * 0.7 + (bytes / secs) * 0.3);
+  try { localStorage.setItem(SPEED_KEY, JSON.stringify(speed)); } catch { /* ignorar */ }
+}
+export function fmtDuration(secs) {
+  if (secs < 50) return t('menos de 1 min');
+  const m = Math.round(secs / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }

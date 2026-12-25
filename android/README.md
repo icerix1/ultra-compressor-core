@@ -5,6 +5,8 @@ servida desde el propio APK, y agrega lo que una página no puede hacer:
 
 - Al tocar **Guardar**, las fotos y videos van a la **galería** (Pictures o Movies / UltraCompresor) y se abre la galería en el archivo guardado. Antes pregunta si querés **reemplazar el original**: si aceptás, Android pide su propia confirmación y borra el original (queda solo el comprimido). Si no se puede ubicar el original con certeza, no se borra nada y el comprimido queda como copia.
 - **Buscar en el teléfono**: agrega de una vez todas las fotos, videos y audio del teléfono (o todo lo de una carpeta, con documentos) y los comprime con las opciones elegidas. Cada comprimido se guarda solo al terminar; si elegís *Reemplazar*, al final Android pide una confirmación y borra los originales que se pudieron achicar. Los archivos de una carpeta nunca se borran.
+- Antes de agregar lo encontrado se puede **filtrar** por tamaño mínimo, antigüedad y carpetas, y la app muestra el **ahorro y el tiempo estimados** (aproximados; el tiempo se ajusta con lo que tarda tu teléfono). El reemplazo se puede hacer **por tandas de 1 GB** para ir liberando espacio.
+- **Escanear documento** (pestaña Lector): foto con la cámara, recorte y enderezado de la hoja, blanco y negro, y PDF liviano de varias páginas.
 - **Segundo plano**: mientras comprime muestra una notificación con el avance y sigue trabajando aunque salgas de la app o apagues la pantalla.
 - **Comparar** original y comprimido antes de guardar, y **Recortar video** (inicio y fin) antes de comprimir.
 - El resto de los archivos se guarda en **Descargas/UltraCompresor**. También abre el menú **Compartir** nativo.

@@ -230,9 +230,10 @@ export function toast(msg, ms = 2600) {
 }
 
 /** Pide archivos al usuario con el selector del sistema. */
-export function pickFiles({ accept = '', multiple = true } = {}) {
+export function pickFiles({ accept = '', multiple = true, capture = null } = {}) {
   return new Promise((resolve) => {
     const inp = h('input', { type: 'file', accept, multiple, style: 'display:none' });
+    if (capture) inp.setAttribute('capture', capture); // abre la cámara directamente
     inp.addEventListener('change', () => { resolve(Array.from(inp.files || [])); inp.remove(); });
     inp.addEventListener('cancel', () => { resolve([]); inp.remove(); });
     document.body.append(inp);

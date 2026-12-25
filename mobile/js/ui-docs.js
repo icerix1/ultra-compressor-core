@@ -2,6 +2,7 @@
 import { h, tb, extOf, kindOf, pickFiles, loadScript } from './util.js';
 import { t } from './i18n.js';
 import { lib } from './compress.js';
+import { scanDocument } from './ui-scan.js';
 
 let root = null, file = null, fontSize = 15, token = 0, pdfDoc = null;
 const view = h('div', { class: 'viewer' });
@@ -12,10 +13,12 @@ function draw() {
   if (!root) return;
   const isText = file && view.querySelector('pre');
   root.replaceChildren(
+    h('div', { class: 'title' }, t('Lector de documentos')),
     h('div', { class: 'row' },
-      h('div', { class: 'title grow' }, t('Lector de documentos')),
+      h('span', { class: 'grow' }),
       isText && tb('A−', () => zoom(-1), { 'aria-label': t('Letra más chica') }),
       isText && tb('A+', () => zoom(1), { 'aria-label': t('Letra más grande') }),
+      tb(t('Escanear documento'), () => scanDocument((f) => open(f))),
       tb(t('Abrir documento'), async () => { const f = await pickFiles({ multiple: false, accept: '.pdf,.docx,.txt,.md,.csv,.json,.xml,.log,.html,.srt,image/*,text/*' }); if (f[0]) open(f[0]); })),
     h('div', { class: 'muted', style: 'margin:4px 0 8px;min-height:18px' }, file ? file.name : ''),
     view,

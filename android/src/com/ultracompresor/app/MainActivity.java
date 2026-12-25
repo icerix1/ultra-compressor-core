@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIF = 5;
     private static final int REQ_TREE = 6;
     private static final int REQ_DELETE_DEV = 7;
+    private static final int REQ_CAMERA = 8;
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
@@ -87,6 +88,9 @@ public class MainActivity extends Activity {
     private int devSeq = 0;
     private volatile String scanResult = "{}";
     private String scanKinds = "";
+    // Fotos sacadas para "Escanear documento": son temporales, se borran al terminar
+    private Uri captureUri;
+    private final List<Uri> captures = new ArrayList<>();
     // Trabajo en segundo plano
     private boolean working, resumed, askedNotif, serviceStarted;
 
@@ -335,6 +339,11 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_PERM_SCAN) startScan(true);
     }
 
+    private void dropCapture(Uri u) {
+        if (u == null) return;
+        try { getContentResolver().delete(u, null, null); } catch (Exception ignored) { }
+    }
+
     // ------------------------------------------------------------ Buscar en el teléfono
     private boolean granted(String[] perms) {
         for (String p : perms) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) return false;
@@ -364,11 +373,12 @@ public class MainActivity extends Activity {
         synchronized (devById) { devById.put(++devSeq, u); return devSeq; }
     }
 
-    private JSONObject item(Uri u, String name, long size, String type, long dateMs, boolean doc) throws Exception {
+    private JSONObject item(Uri u, String name, long size, String type, long dateMs, boolean doc, String path) throws Exception {
         JSONObject o = new JSONObject();
         int n = register(u);
         o.put("id", n); o.put("key", u.toString()); o.put("name", name); o.put("size", size);
         o.put("type", type == null ? "" : type); o.put("date", dateMs); o.put("url", "/__dev/" + n); o.put("doc", doc);
+        o.put("path", path == null ? "" : path);
         return o;
     }
 
@@ -379,44 +389,61 @@ public class MainActivity extends Activity {
         if (kinds.contains("i")) cols.add(MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
         if (kinds.contains("v")) cols.add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
         if (kinds.contains("a")) cols.add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI);
-        String[] proj = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
+        String[] base = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
                 MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.RELATIVE_PATH};
+        // Duración y medidas sirven para estimar el ahorro; si el teléfono no las da, se sigue sin ellas
+        String[] full = {base[0], base[1], base[2], base[3], base[4], base[5],
+                MediaStore.MediaColumns.DURATION, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT};
         for (Uri col : cols) {
-            try (Cursor c = getContentResolver().query(col, proj, MediaStore.MediaColumns.SIZE + ">0", null, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
-                while (c != null && c.moveToNext()) {
-                    String path = c.getString(5), name = c.getString(1);
-                    if (name == null || (path != null && path.contains("UltraCompresor"))) continue;
-                    arr.put(item(ContentUris.withAppendedId(col, c.getLong(0)), name, c.getLong(2), c.getString(3), c.getLong(4) * 1000, false));
-                }
-            } catch (Exception ignored) { }
+            if (!scanCollection(col, full, arr)) scanCollection(col, base, arr);
         }
         finishScan(arr, perm);
+    }
+
+    private boolean scanCollection(Uri col, String[] proj, JSONArray arr) {
+        int before = arr.length();
+        try (Cursor c = getContentResolver().query(col, proj, MediaStore.MediaColumns.SIZE + ">0", null, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
+            while (c != null && c.moveToNext()) {
+                String path = c.getString(5), name = c.getString(1);
+                if (name == null || (path != null && path.contains("UltraCompresor"))) continue;
+                JSONObject o = item(ContentUris.withAppendedId(col, c.getLong(0)), name, c.getLong(2), c.getString(3), c.getLong(4) * 1000, false, path);
+                if (proj.length > 6) {
+                    if (!c.isNull(6)) o.put("dur", c.getLong(6));
+                    if (!c.isNull(7)) o.put("w", c.getInt(7));
+                    if (!c.isNull(8)) o.put("h", c.getInt(8));
+                }
+                arr.put(o);
+            }
+            return true;
+        } catch (Exception e) {
+            return arr.length() > before; // si ya había leído algo, no repetir
+        }
     }
 
     /** Lista todos los archivos de una carpeta elegida por el usuario (y sus subcarpetas). */
     private void scanFolder(Uri tree) {
         JSONArray arr = new JSONArray();
-        try { walk(tree, DocumentsContract.getTreeDocumentId(tree), arr, 0); } catch (Exception ignored) { }
+        try { walk(tree, DocumentsContract.getTreeDocumentId(tree), "", arr, 0); } catch (Exception ignored) { }
         finishScan(arr, true);
     }
 
-    private void walk(Uri tree, String docId, JSONArray arr, int depth) {
+    private void walk(Uri tree, String docId, String path, JSONArray arr, int depth) {
         if (depth > 8 || arr.length() >= 20000) return;
         String[] proj = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                 DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_LAST_MODIFIED};
-        List<String> dirs = new ArrayList<>();
+        List<String[]> dirs = new ArrayList<>();
         try (Cursor c = getContentResolver().query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId), proj, null, null, null)) {
             while (c != null && c.moveToNext()) {
                 String id = c.getString(0), name = c.getString(1), mime = c.getString(3);
                 if (id == null || name == null) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    if (!"UltraCompresor".equals(name)) dirs.add(id);
+                    if (!"UltraCompresor".equals(name)) dirs.add(new String[]{id, path + name + "/"});
                 } else if (!c.isNull(2) && c.getLong(2) > 0) {
-                    arr.put(item(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, c.getLong(2), mime, c.isNull(4) ? 0 : c.getLong(4), true));
+                    arr.put(item(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, c.getLong(2), mime, c.isNull(4) ? 0 : c.getLong(4), true, path));
                 }
             }
         } catch (Exception ignored) { }
-        for (String d : dirs) walk(tree, d, arr, depth + 1);
+        for (String[] d : dirs) walk(tree, d[0], d[1], arr, depth + 1);
     }
 
     private void finishScan(JSONArray arr, boolean perm) {
@@ -507,6 +534,25 @@ public class MainActivity extends Activity {
         public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
             if (fileCallback != null) fileCallback.onReceiveValue(null);
             fileCallback = callback;
+            if (params.isCaptureEnabled()) {
+                // <input capture>: abre la cámara del teléfono (la foto queda en una entrada temporal propia)
+                try {
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.MediaColumns.DISPLAY_NAME, "escaneo-" + System.currentTimeMillis() + ".jpg");
+                    v.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/UltraCompresor/tmp");
+                    captureUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                    Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    cam.putExtra(MediaStore.EXTRA_OUTPUT, captureUri);
+                    cam.setClipData(ClipData.newRawUri("", captureUri));
+                    cam.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivityForResult(cam, REQ_CAMERA);
+                    return true;
+                } catch (Exception e) {
+                    dropCapture(captureUri);
+                    captureUri = null; // sin cámara disponible: sigue con el selector de archivos
+                }
+            }
             Intent i = new Intent(Intent.ACTION_GET_CONTENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             List<String> types = new ArrayList<>();
@@ -571,6 +617,14 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_DELETE) {
             say(resultCode == RESULT_OK ? 0 : 1);
             viewSaved(replaceViewId);
+            return;
+        }
+        if (requestCode == REQ_CAMERA) {
+            Uri[] shot = null;
+            if (resultCode == RESULT_OK && captureUri != null) { shot = new Uri[]{captureUri}; captures.add(captureUri); }
+            else dropCapture(captureUri);
+            captureUri = null;
+            if (fileCallback != null) { fileCallback.onReceiveValue(shot); fileCallback = null; }
             return;
         }
         if (requestCode == REQ_DELETE_DEV) {
@@ -819,6 +873,17 @@ public class MainActivity extends Activity {
                     } catch (Exception e) {
                         fire("ultra-deleted-fail");
                     }
+                }
+            });
+        }
+
+        /** Borra las fotos temporales de "Escanear documento". */
+        @JavascriptInterface
+        public void dropCaptures() {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    for (Uri u : captures) dropCapture(u);
+                    captures.clear();
                 }
             });
         }

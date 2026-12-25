@@ -1,9 +1,9 @@
 // Service worker: deja la app disponible sin conexión y recibe archivos de "Compartir"
-const VERSION = 'ultra-v4';
+const VERSION = 'ultra-v5';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/util.js', 'js/store.js', 'js/i18n.js', 'js/compress.js',
-  'js/ui-compress.js', 'js/ui-recents.js', 'js/ui-reconv.js', 'js/ui-audio.js', 'js/ui-video.js', 'js/ui-extra.js', 'js/ui-docs.js',
+  'js/ui-compress.js', 'js/ui-recents.js', 'js/ui-reconv.js', 'js/ui-audio.js', 'js/ui-video.js', 'js/ui-extra.js', 'js/ui-scan.js', 'js/ui-docs.js',
   'vendor/fflate.js', 'vendor/fzstd.js', 'vendor/pdf-lib.esm.min.js', 'vendor/pdf.min.mjs', 'vendor/pdf.worker.min.mjs',
   'vendor/mediabunny.min.mjs', 'vendor/mammoth.browser.min.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
