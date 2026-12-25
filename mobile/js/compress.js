@@ -199,13 +199,16 @@ async function probeVideo(M, file) {
 export async function compressVideo(file, opts, onProgress = () => {}) {
   const M = await lib.media();
   const action = opts.videoAction || 'ai_best';
-  const base = baseOf(file.name);
+  // Recorte: solo el tramo elegido (segundos)
+  const trim = opts.trim && opts.trim.end > opts.trim.start ? { start: opts.trim.start, end: opts.trim.end } : null;
+  const cut = trim ? { trim } : {};
+  const base = baseOf(file.name) + (trim ? '-recorte' : '');
   const done = (r, method, converted) => ({ blob: new Blob([r.buffer], { type: r.mime }), name: `${base}.${r.ext}`, method, converted });
 
   // Solo cambiar de contenedor: copia las pistas sin recodificar cuando el formato lo permite
   if (action === 'mp4_solo' || action === 'mkv_solo') {
     const toMkv = action === 'mkv_solo';
-    const r = await runConversion(M, file, () => (toMkv ? new M.MkvOutputFormat() : new M.Mp4OutputFormat({ fastStart: 'in-memory' })), {}, onProgress);
+    const r = await runConversion(M, file, () => (toMkv ? new M.MkvOutputFormat() : new M.Mp4OutputFormat({ fastStart: 'in-memory' })), cut, onProgress);
     if (!r) throw new Error(t('Este teléfono no puede convertir ese video'));
     return done(r, toMkv ? t('Cambio de formato a MKV') : t('Cambio de formato a MP4'), true);
   }
@@ -250,6 +253,9 @@ export async function compressVideo(file, opts, onProgress = () => {}) {
     { cap: Math.min(maxH, 720), factor: first * 0.62 },
     { cap: Math.min(maxH, 480), factor: first * 0.4 },
   ];
+  // Con recorte se compara contra lo que pesaba ese tramo del original
+  const part = trim && info.dur > 0 ? Math.min(1, (trim.end - trim.start) / info.dur) : 1;
+  const expected = file.size * part;
   let best = null;
   for (const at of attempts) {
     const scale = Math.min(1, at.cap / shortSide);
@@ -260,12 +266,14 @@ export async function compressVideo(file, opts, onProgress = () => {}) {
     const r = await runConversion(M, file, makeFormat, {
       video: { codec, width: outW, height: outH, fit: 'contain', bitrate, forceTranscode: true },
       audio,
+      ...cut,
     }, onProgress);
     if (!r) { if (best) break; throw new Error(t('Este teléfono no puede convertir ese video')); }
     const size = r.buffer.byteLength;
     if (!best || size < best.size) best = { r, size, method: `${label} ${outW}×${outH} · ${Math.round(bitrate / 1000)} kbps` };
-    if (size <= file.size * 0.9) break; // ahorro real: listo
+    if (size <= expected * 0.9) break; // ahorro real: listo
   }
+  if (trim) return done(best.r, `${t('Recortado')} · ${best.method}`, true);
   if (best.size >= file.size) {
     return { blob: file, name: file.name, method: t('Este video ya estaba muy comprimido: no se pudo achicar más'), kept: true };
   }

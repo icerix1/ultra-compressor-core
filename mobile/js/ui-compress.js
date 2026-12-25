@@ -1,12 +1,16 @@
 // Pestaña "Comprimir Experimental": misma disposición que la app de escritorio
 // (lista Archivo / Tamaño / Estado, marco "Opciones por tipo", "Iniciar Compresión" y barra de progreso)
-import { h, tb, lf, menu, fmtSize, kindOf, kindGroup, GROUP_NAME, saveBlob, saveResults, shareBlob, canShareFiles, pickFiles, toast, native } from './util.js';
+import { h, tb, lf, menu, fmtSize, fmtTime, kindOf, kindGroup, GROUP_NAME, saveBlob, saveResults, nativeWrite, ask, shareBlob, canShareFiles, pickFiles, toast, native } from './util.js';
 import { prefs, savePrefs, recentsAdd } from './store.js';
 import { t } from './i18n.js';
 import { compressFile, zipMany } from './compress.js';
+import { compareDialog, trimDialog, canScan, scanDevice, loadDeviceFile, deleteDeviceFiles, rememberNoGain } from './ui-extra.js';
 
 let root = null;
-let queue = []; // {id, file, kind, state:'wait'|'run'|'ok'|'err'|'kept', progress, result, error}
+// {id, file, kind, state:'wait'|'run'|'ok'|'err'|'kept', progress, result, outSize, error, trim, saved}
+// file es un File, o (búsqueda en el teléfono) un objeto liviano {name, size, type, lastModified, dev} que se lee al comprimir.
+let queue = [];
+const MAX_ROWS = 250; // con miles de archivos solo se dibuja una ventana de la lista
 let selected = new Set();
 let running = false, cancel = false, seq = 0;
 
@@ -29,7 +33,7 @@ function stateText(q) {
   if (q.state === 'run') return `${t('Comprimiendo…')}${q.progress > 0 ? ' ' + Math.round(q.progress * 100) + '%' : ''}`;
   if (q.state === 'err') return t('Error');
   if (q.state === 'kept') return t('Sin cambios');
-  return `✓ −${pct(q.file.size, q.result.blob.size)}%`;
+  return `✓ −${pct(q.file.size, q.outSize)}%${q.saved ? ' · ' + t('guardado') : ''}`;
 }
 
 // Opciones por tipo: mismos textos que la app de escritorio
@@ -53,6 +57,7 @@ function optionsFrame() {
   const groups = [...new Set(sel.map((q) => kindGroup(q.kind)))];
   const one = sel.length === 1 ? sel[0] : null;
   const typeLine = !groups.length ? t('Tipo: -') : `${t(groups.length > 1 ? 'Tipos:' : 'Tipo:')} ${groups.map((g) => t(GROUP_NAME[g])).join(', ')}`;
+  const canTrim = one && one.kind === 'video' && one.state === 'wait' && !running && !one.file.dev;
   const fileLine = `${t('Archivo:')} ${one ? one.file.name : sel.length > 1 ? `${sel.length} ${t('archivo(s)')}` : '-'}`;
   return lf(t('Opciones por tipo'),
     h('div', { class: 'info' }, typeLine),
@@ -60,8 +65,15 @@ function optionsFrame() {
     groups.map((g) => radioGroup(OPTIONS[g])),
     groups.length ? radioGroup(LEVELS) : null,
     one && one.state === 'err' && h('div', { class: 'info', style: 'margin-top:6px' }, `${t('Error')}: ${one.error}`),
-    one && isDone(one) && h('div', { class: 'info', style: 'margin-top:6px' }, `${t('Resultado:')} ${one.state === 'ok' ? `${fmtSize(one.file.size)} → ${fmtSize(one.result.blob.size)} · ` : ''}${one.result.method}`),
-    one && one.state === 'ok' && h('div', { class: 'row center' },
+    canTrim && h('div', { class: 'row', style: 'margin-top:6px' },
+      tb(t('Recortar video...'), async () => {
+        const r = await trimDialog(one.file, one.trim);
+        if (r !== undefined) { one.trim = r; render(root); }
+      }),
+      h('span', null, one.trim ? `${fmtTime(one.trim.start)} → ${fmtTime(one.trim.end)}` : t('Completo'))),
+    one && isDone(one) && h('div', { class: 'info', style: 'margin-top:6px' }, `${t('Resultado:')} ${one.state === 'ok' ? `${fmtSize(one.file.size)} → ${fmtSize(one.outSize)} · ` : ''}${one.result.method}`),
+    one && one.state === 'ok' && one.result.blob && h('div', { class: 'row center' },
+      (one.kind === 'image' || one.kind === 'video') && !one.file.dev && tb(t('Comparar'), () => compareDialog(one.kind, one.file, one.result.blob)),
       tb(t('Guardar'), () => saveResults([resultItem(one)])),
       canShareFiles() && tb(t('Compartir'), async () => { if (!(await shareBlob(one.result.blob, one.result.name))) toast(t('No se pudo compartir')); })));
 }
@@ -84,8 +96,15 @@ export function render(el) {
   root = el;
   const pending = queue.filter((q) => q.state === 'wait').length;
   const done = queue.filter(isDone);
-  const saved = queue.filter((q) => q.state === 'ok');
-  const orig = done.reduce((s, q) => s + q.file.size, 0), out = done.reduce((s, q) => s + q.result.blob.size, 0);
+  const saved = queue.filter((q) => q.state === 'ok' && q.result.blob);
+  const orig = done.reduce((s, q) => s + q.file.size, 0), out = done.reduce((s, q) => s + q.outSize, 0);
+  // Lista larga: se muestra desde el archivo en curso
+  let from = 0;
+  if (queue.length > MAX_ROWS) {
+    const cur = queue.findIndex((q) => q.state === 'wait' || q.state === 'run');
+    from = Math.max(0, Math.min(queue.length - MAX_ROWS, (cur < 0 ? queue.length : cur) - 3));
+  }
+  const shown = queue.slice(from, from + MAX_ROWS);
 
   const left = h('div', { class: 'left' },
     h('div', null, t('Archivos para compresión experimental:')),
@@ -96,11 +115,22 @@ export function render(el) {
       ]),
       tb(t('Limpiar'), () => { queue = []; selected = new Set(); render(root); }, { disabled: running }),
       tb(t('Seleccionar todo'), () => { selected = new Set(queue.map((q) => q.id)); render(root); })),
+    canScan() ? h('div', { class: 'row' },
+      menu(t('Buscar en el teléfono ▾'), [
+        [t('Todo: fotos, videos y audio'), () => scan('iva')],
+        [t('Todas las fotos'), () => scan('i')],
+        [t('Todos los videos'), () => scan('v')],
+        [t('Todo el audio'), () => scan('a')],
+        null,
+        [t('Una carpeta (incluye documentos)...'), () => scan('folder')],
+      ])) : null,
     h('div', { class: 'tablebox' },
       h('table', { class: 'grid' },
         h('colgroup', null, h('col', { style: 'width:44%' }), h('col', { style: 'width:22%' }), h('col', { style: 'width:34%' })),
         h('thead', null, h('tr', null, h('th', null, t('Archivo')), h('th', null, t('Tamaño')), h('th', null, t('Estado')))),
-        h('tbody', null, queue.map(rowEl)))));
+        h('tbody', null, shown.map(rowEl)))),
+    queue.length ? h('div', { class: 'info', id: 'count' },
+      `${queue.length} ${t('archivo(s)')} · ${fmtSize(queue.reduce((s, q) => s + q.file.size, 0))}${queue.length > shown.length ? ` · ${t('se muestran')} ${from + 1}–${from + shown.length}` : ''}`) : null);
 
   const right = h('div', { class: 'right' },
     optionsFrame(),
@@ -123,10 +153,29 @@ function refreshRow(q) {
   if (bar) bar.style.width = Math.round(overall() * 100) + '%';
 }
 
+/** App Android: agrega a la lista todo lo que el teléfono tiene de los tipos que la app sabe comprimir. */
+async function scan(kinds) {
+  if (running) return;
+  toast(t('Buscando archivos…'));
+  const { files, denied, cancelled } = await scanDevice(kinds);
+  if (cancelled) return;
+  const have = new Set(queue.filter((q) => q.file.dev).map((q) => q.file.dev.key));
+  const fresh = files.filter((f) => !have.has(f.dev.key));
+  if (!fresh.length) {
+    toast(t(denied ? 'Sin permiso para ver los archivos del teléfono' : files.length ? 'Esos archivos ya están en la lista' : 'No se encontraron archivos para comprimir'));
+    return;
+  }
+  const first = seq + 1;
+  addFiles(fresh);
+  selected = new Set(queue.filter((q) => q.id >= first).map((q) => q.id)); // así se ven las opciones de todos los tipos
+  render(root);
+  toast(`${fresh.length} ${t('archivo(s)')} · ${fmtSize(fresh.reduce((s, f) => s + f.size, 0))}. ${t('Elegí las opciones y tocá Iniciar Compresión')}`);
+}
+
 const resultItem = (q) => ({ blob: q.result.blob, name: q.result.name, orig: { name: q.file.name, size: q.file.size, lastModified: q.file.lastModified } });
 
 async function saveAll() {
-  const done = queue.filter((q) => q.state === 'ok');
+  const done = queue.filter((q) => q.state === 'ok' && q.result.blob);
   if (done.length > 6 && !native) {
     toast(t('Armando ZIP…'));
     const blob = await zipMany(done.map((q) => ({ name: q.result.name, blob: q.result.blob })));
@@ -138,6 +187,17 @@ async function saveAll() {
 
 async function start() {
   if (running) return;
+  // Archivos encontrados en el teléfono: cada comprimido se guarda solo (no entrarían todos en memoria)
+  const dev = queue.filter((q) => q.state === 'wait' && q.file.dev);
+  let devMode = 'copy';
+  if (dev.length) {
+    const lines = [`${dev.length} ${t('archivo(s) del teléfono')} (${fmtSize(dev.reduce((s, q) => s + q.file.size, 0))}).`,
+      t('Cada comprimido se guarda solo al terminar. ¿Qué hago con los originales?')];
+    if (dev.some((q) => q.file.dev.doc)) lines.push(t('Los archivos de una carpeta nunca se borran: el comprimido queda como copia.'));
+    const canReplace = native.canReplace() && dev.some((q) => !q.file.dev.doc);
+    devMode = await ask(lines.join('\n'), [canReplace && ['replace', t('Reemplazar')], ['copy', t('Conservar')], [null, t('Cancelar')]].filter(Boolean));
+    if (!devMode) return;
+  }
   running = true; cancel = false;
   let lock = null;
   try { lock = await navigator.wakeLock?.request('screen'); } catch { /* no disponible */ }
@@ -147,20 +207,45 @@ async function start() {
     level: prefs.level, imgFormat: prefs.imgFormat, imgMax: 0, videoAction: prefs.videoAction, videoMax: 0, audioFormat: prefs.audioFormat,
     pdfMode: prefs.docMode === 'raster' ? 'raster' : 'lossless', forceUltra: prefs.docMode === 'ultra', otherMode: 'zip',
   };
+  // Aviso de avance (app Android): notificación, y sigue trabajando aunque salgas de la app
+  const total = queue.filter((q) => q.state === 'wait').length;
+  let n = 0, lastNote = 0;
+  const note = (q, force) => {
+    const now = performance.now();
+    if (!native || !native.work || (!force && now - lastNote < 1500)) return;
+    lastNote = now;
+    try { native.work(`${n}/${total} · ${q.file.name}`, Math.round(overall() * 100)); } catch { /* ignorar */ }
+  };
+  const toDelete = [];
+  let saveFails = 0;
   for (const q of queue) {
     if (cancel) break;
     if (q.state !== 'wait') continue;
-    q.state = 'run'; q.progress = 0; refreshRow(q);
+    n++;
+    q.state = 'run'; q.progress = 0; refreshRow(q); note(q, true);
     let last = 0;
     try {
-      const r = await compressFile(q.file, opts, (p) => {
+      const file = q.file.dev ? await loadDeviceFile(q.file) : q.file;
+      const r = await compressFile(file, { ...opts, trim: q.trim }, (p) => {
         q.progress = Math.max(0, Math.min(1, p));
         const now = performance.now();
-        if (now - last > 200) { last = now; refreshRow(q); }
+        if (now - last > 200) { last = now; refreshRow(q); note(q); }
       });
       q.result = r;
+      q.outSize = r.kept ? q.file.size : r.blob.size;
       q.state = r.kept ? 'kept' : 'ok';
-      if (!r.kept) {
+      if (q.file.dev) {
+        if (r.kept) {
+          rememberNoGain(q.file);
+        } else if ((await nativeWrite(r.blob, r.name, false, { gallery: true, taken: q.file.lastModified })) >= 0) {
+          q.saved = true; saveFails = 0;
+          if (!q.file.dev.doc) toDelete.push(q.file.dev.id);
+        } else {
+          q.state = 'err'; q.error = t('No se pudo guardar el archivo');
+          if (++saveFails >= 3) { cancel = true; toast(t('No se puede guardar: ¿queda espacio en el teléfono? Se detuvo la compresión')); }
+        }
+        q.result = { name: r.name, method: r.method, blob: null }; // se libera la memoria
+      } else if (!r.kept) {
         recentsAdd({ name: r.name, origName: q.file.name, kind: q.kind, origSize: q.file.size, origDate: q.file.lastModified, size: r.blob.size, method: r.method, blob: r.blob });
       }
     } catch (e) {
@@ -173,5 +258,13 @@ async function start() {
   try { native?.keepAwake(false); } catch { /* ignorar */ }
   running = false;
   render(root);
+  const done = queue.filter(isDone);
+  const orig = done.reduce((s, q) => s + q.file.size, 0), out = done.reduce((s, q) => s + q.outSize, 0);
+  try { native?.workDone?.(`${t('¡Listo!')} ${t('Ahorro total')}: ${fmtSize(orig - out)} (${pct(orig, out)}%)`); } catch { /* ignorar */ }
   if (queue.some((q) => q.state === 'ok')) toast(t('¡Listo!'));
+  // Reemplazo: recién ahora, con los comprimidos ya guardados, se borran los originales (Android pide confirmación)
+  if (devMode === 'replace' && toDelete.length) {
+    const deleted = await deleteDeviceFiles(toDelete);
+    toast(deleted ? `${deleted} ${t('originales reemplazados por su versión comprimida')}` : t('Se conservaron los originales; los comprimidos quedaron guardados aparte'));
+  }
 }

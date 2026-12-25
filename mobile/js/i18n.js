@@ -1,5 +1,16 @@
 // Idiomas: los textos se escriben en español y se traducen con esta tabla (igual que la app de escritorio)
 const EN = {
+  'Comparar': 'Compare', 'Original': 'Original', 'Comprimido': 'Compressed', 'Cerrar': 'Close', 'Inicio': 'Start', 'Fin': 'End', 'Duración': 'Length',
+  'Marcar inicio': 'Set start', 'Marcar fin': 'Set end', 'Aceptar': 'OK', 'Quitar recorte': 'Remove trim', 'Recortar video...': 'Trim video...', 'Completo': 'Full length', 'Recortado': 'Trimmed',
+  'guardado': 'saved', 'se muestran': 'showing', 'Buscar en el teléfono ▾': 'Find on phone ▾', 'Todo: fotos, videos y audio': 'Everything: photos, videos and audio',
+  'Todas las fotos': 'All photos', 'Todos los videos': 'All videos', 'Todo el audio': 'All audio', 'Una carpeta (incluye documentos)...': 'A folder (includes documents)...',
+  'Buscando archivos…': 'Looking for files…', 'Sin permiso para ver los archivos del teléfono': 'No permission to see the files on the phone', 'Esos archivos ya están en la lista': 'Those files are already in the list',
+  'No se encontraron archivos para comprimir': 'No files to compress were found', 'Elegí las opciones y tocá Iniciar Compresión': 'Choose the options and tap Start Compression',
+  'archivo(s) del teléfono': 'file(s) from the phone', 'Cada comprimido se guarda solo al terminar. ¿Qué hago con los originales?': 'Each compressed file is saved as soon as it is done. What should happen to the originals?',
+  'Los archivos de una carpeta nunca se borran: el comprimido queda como copia.': 'Files from a folder are never deleted: the compressed file is saved as a copy.', 'Conservar': 'Keep',
+  'No se puede guardar: ¿queda espacio en el teléfono? Se detuvo la compresión': 'Cannot save: is the phone out of space? Compression stopped',
+  'originales reemplazados por su versión comprimida': 'originals replaced by their compressed version', 'Se conservaron los originales; los comprimidos quedaron guardados aparte': 'The originals were kept; the compressed files were saved separately',
+  'No se pudo leer el archivo': 'Could not read the file',
   '¿Reemplazar el original por el comprimido?': 'Replace the original with the compressed file?', 'Reemplazar': 'Replace', 'Guardar copia': 'Save a copy',
   'Original reemplazado por el comprimido': 'Original replaced by the compressed file', 'Se conservó el original; el comprimido quedó guardado aparte': 'The original was kept; the compressed file was saved separately',
   'No se encontró el original en la galería: el comprimido quedó guardado como copia': 'Original not found in the gallery: the compressed file was saved as a copy',

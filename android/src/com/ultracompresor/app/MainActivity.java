@@ -2,6 +2,7 @@ package com.ultracompresor.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ContentUris;
@@ -57,6 +58,10 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK = 1;
     private static final int REQ_DELETE = 2;
     private static final int REQ_PERM = 3;
+    private static final int REQ_PERM_SCAN = 4;
+    private static final int REQ_NOTIF = 5;
+    private static final int REQ_TREE = 6;
+    private static final int REQ_DELETE_DEV = 7;
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
@@ -76,6 +81,24 @@ public class MainActivity extends Activity {
     private final Map<Integer, Pending> saved = new HashMap<>();
     private final Map<String, Uri> originals = new HashMap<>();
     private String replaceJson, replaceMsgs;
+
+    // "Buscar en el teléfono": archivos encontrados (id -> Uri) y último resultado para la página
+    private final Map<Integer, Uri> devById = new HashMap<>();
+    private int devSeq = 0;
+    private volatile String scanResult = "{}";
+    private String scanKinds = "";
+    // Trabajo en segundo plano
+    private boolean working, resumed, askedNotif, serviceStarted;
+
+    /** WebView que sigue trabajando aunque la app no esté a la vista (mientras hay una compresión en curso). */
+    private class BgWebView extends WebView {
+        BgWebView() { super(MainActivity.this); }
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(working ? View.VISIBLE : visibility);
+        }
+    }
+
     private int replaceViewId;
 
     @Override
@@ -86,7 +109,8 @@ public class MainActivity extends Activity {
     }
 
     private void createWebView() {
-        web = new WebView(this);
+        web = new BgWebView();
+        try { web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); } catch (Exception ignored) { }
         setContentView(web);
 
         WebSettings s = web.getSettings();
@@ -120,7 +144,31 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        fire("ultra-resume");
+        try { ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(WorkService.ID_DONE); } catch (Exception ignored) { }
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    /** Avisa a la página que pasó algo (ella después pide los datos por el puente). */
+    private void fire(final String event) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('" + event + "'))", null);
+            }
+        });
+    }
+
+    @Override
     protected void onDestroy() {
+        try { stopService(new Intent(this, WorkService.class)); } catch (Exception ignored) { }
         if (web != null) { web.destroy(); web = null; }
         super.onDestroy();
     }
@@ -284,6 +332,102 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_PERM) startReplace(true);
+        if (requestCode == REQ_PERM_SCAN) startScan(true);
+    }
+
+    // ------------------------------------------------------------ Buscar en el teléfono
+    private boolean granted(String[] perms) {
+        for (String p : perms) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) return false;
+        return true;
+    }
+
+    private String[] scanPermissions() {
+        if (Build.VERSION.SDK_INT < 33) return new String[]{Manifest.permission.READ_EXTERNAL_STORAGE};
+        List<String> l = new ArrayList<>();
+        if (scanKinds.contains("i")) l.add(Manifest.permission.READ_MEDIA_IMAGES);
+        if (scanKinds.contains("v")) l.add(Manifest.permission.READ_MEDIA_VIDEO);
+        if (scanKinds.contains("a")) l.add(Manifest.permission.READ_MEDIA_AUDIO);
+        return l.toArray(new String[0]);
+    }
+
+    private void startScan(boolean afterPermission) {
+        final String[] need = scanPermissions();
+        if (!granted(need) && !afterPermission) { requestPermissions(need, REQ_PERM_SCAN); return; }
+        final boolean perm = granted(need);
+        final String kinds = scanKinds;
+        new Thread(new Runnable() {
+            @Override public void run() { scanMedia(kinds, perm); }
+        }).start();
+    }
+
+    private int register(Uri u) {
+        synchronized (devById) { devById.put(++devSeq, u); return devSeq; }
+    }
+
+    private JSONObject item(Uri u, String name, long size, String type, long dateMs, boolean doc) throws Exception {
+        JSONObject o = new JSONObject();
+        int n = register(u);
+        o.put("id", n); o.put("key", u.toString()); o.put("name", name); o.put("size", size);
+        o.put("type", type == null ? "" : type); o.put("date", dateMs); o.put("url", "/__dev/" + n); o.put("doc", doc);
+        return o;
+    }
+
+    /** Lista fotos, videos y audio del teléfono (salvo lo que ya guardó esta app). */
+    private void scanMedia(String kinds, boolean perm) {
+        JSONArray arr = new JSONArray();
+        List<Uri> cols = new ArrayList<>();
+        if (kinds.contains("i")) cols.add(MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+        if (kinds.contains("v")) cols.add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
+        if (kinds.contains("a")) cols.add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI);
+        String[] proj = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.RELATIVE_PATH};
+        for (Uri col : cols) {
+            try (Cursor c = getContentResolver().query(col, proj, MediaStore.MediaColumns.SIZE + ">0", null, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
+                while (c != null && c.moveToNext()) {
+                    String path = c.getString(5), name = c.getString(1);
+                    if (name == null || (path != null && path.contains("UltraCompresor"))) continue;
+                    arr.put(item(ContentUris.withAppendedId(col, c.getLong(0)), name, c.getLong(2), c.getString(3), c.getLong(4) * 1000, false));
+                }
+            } catch (Exception ignored) { }
+        }
+        finishScan(arr, perm);
+    }
+
+    /** Lista todos los archivos de una carpeta elegida por el usuario (y sus subcarpetas). */
+    private void scanFolder(Uri tree) {
+        JSONArray arr = new JSONArray();
+        try { walk(tree, DocumentsContract.getTreeDocumentId(tree), arr, 0); } catch (Exception ignored) { }
+        finishScan(arr, true);
+    }
+
+    private void walk(Uri tree, String docId, JSONArray arr, int depth) {
+        if (depth > 8 || arr.length() >= 20000) return;
+        String[] proj = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_LAST_MODIFIED};
+        List<String> dirs = new ArrayList<>();
+        try (Cursor c = getContentResolver().query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId), proj, null, null, null)) {
+            while (c != null && c.moveToNext()) {
+                String id = c.getString(0), name = c.getString(1), mime = c.getString(3);
+                if (id == null || name == null) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    if (!"UltraCompresor".equals(name)) dirs.add(id);
+                } else if (!c.isNull(2) && c.getLong(2) > 0) {
+                    arr.put(item(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, c.getLong(2), mime, c.isNull(4) ? 0 : c.getLong(4), true));
+                }
+            }
+        } catch (Exception ignored) { }
+        for (String d : dirs) walk(tree, d, arr, depth + 1);
+    }
+
+    private void finishScan(JSONArray arr, boolean perm) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("ok", true); o.put("perm", perm); o.put("items", arr);
+            scanResult = o.toString();
+        } catch (Exception e) {
+            scanResult = "{\"ok\":false}";
+        }
+        fire("ultra-scan");
     }
 
     // ------------------------------------------------------------ Servir la app desde el APK
@@ -320,6 +464,13 @@ public class MainActivity extends Activity {
                     if (src == null) return status(404, "Not Found");
                     InputStream in = getContentResolver().openInputStream(src);
                     return new WebResourceResponse("application/octet-stream", null, in);
+                }
+                if (path.startsWith("/__dev/")) {
+                    int id = Integer.parseInt(path.substring("/__dev/".length()));
+                    Uri src;
+                    synchronized (devById) { src = devById.get(id); }
+                    if (src == null) return status(404, "Not Found");
+                    return new WebResourceResponse("application/octet-stream", null, getContentResolver().openInputStream(src));
                 }
                 if (path.contains("..")) return status(404, "Not Found");
                 InputStream in = getAssets().open("www" + path);
@@ -422,6 +573,18 @@ public class MainActivity extends Activity {
             viewSaved(replaceViewId);
             return;
         }
+        if (requestCode == REQ_DELETE_DEV) {
+            fire(resultCode == RESULT_OK ? "ultra-deleted-ok" : "ultra-deleted-fail");
+            return;
+        }
+        if (requestCode == REQ_TREE) {
+            final Uri tree = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (tree == null) { scanResult = "{\"ok\":false,\"cancel\":true}"; fire("ultra-scan"); return; }
+            new Thread(new Runnable() {
+                @Override public void run() { scanFolder(tree); }
+            }).start();
+            return;
+        }
         if (requestCode != REQ_PICK || fileCallback == null) return;
         Uri[] result = null;
         if (resultCode == RESULT_OK && data != null) {
@@ -470,6 +633,8 @@ public class MainActivity extends Activity {
                     collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI; dir = Environment.DIRECTORY_PICTURES; media = true;
                 } else if (gallery && type.startsWith("video/")) {
                     collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI; dir = Environment.DIRECTORY_MOVIES; media = true;
+                } else if (gallery && type.startsWith("audio/")) {
+                    collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI; dir = Environment.DIRECTORY_MUSIC;
                 }
                 ContentValues v = new ContentValues();
                 v.put(MediaStore.MediaColumns.DISPLAY_NAME, clean);
@@ -600,6 +765,110 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) { }
             }
             return arr.toString();
+        }
+
+        /** Busca en todo el teléfono. kinds: letras i (fotos), v (videos), a (audio). Avisa con el evento "ultra-scan". */
+        @JavascriptInterface
+        public void scan(final String kinds) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() { scanKinds = kinds == null ? "" : kinds; startScan(false); }
+            });
+        }
+
+        /** Deja elegir una carpeta y lista todo lo que tiene. Avisa con el evento "ultra-scan". */
+        @JavascriptInterface
+        public void scanFolder() {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE);
+                    } catch (Exception e) {
+                        scanResult = "{\"ok\":false}";
+                        fire("ultra-scan");
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String scanResult() {
+            String r = scanResult;
+            scanResult = "{}";
+            return r;
+        }
+
+        /**
+         * Borra originales encontrados con scan (lista JSON de ids). Android muestra su confirmación.
+         * Avisa con "ultra-deleted-ok" o "ultra-deleted-fail".
+         */
+        @JavascriptInterface
+        public void deleteDevice(final String idsJson) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        List<Uri> targets = new ArrayList<>();
+                        JSONArray ids = new JSONArray(idsJson);
+                        for (int i = 0; i < ids.length(); i++) {
+                            Uri u;
+                            synchronized (devById) { u = devById.get(ids.getInt(i)); }
+                            if (u != null && "media".equals(u.getAuthority())) targets.add(u);
+                        }
+                        if (targets.isEmpty() || Build.VERSION.SDK_INT < 30) { fire("ultra-deleted-fail"); return; }
+                        PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), targets);
+                        startIntentSenderForResult(pi.getIntentSender(), REQ_DELETE_DEV, null, 0, 0, 0);
+                    } catch (Exception e) {
+                        fire("ultra-deleted-fail");
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean isForeground() {
+            return resumed;
+        }
+
+        /** Compresión en curso: notificación con el avance, y la app sigue trabajando aunque salgas de ella. */
+        @JavascriptInterface
+        public void work(final String text, final int pct) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    working = true;
+                    try {
+                        if (Build.VERSION.SDK_INT >= 33 && !askedNotif && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                            askedNotif = true;
+                            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+                        }
+                        if (WorkService.running) {
+                            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(WorkService.ID_PROGRESS, WorkService.progress(MainActivity.this, text, pct));
+                        } else {
+                            startForegroundService(new Intent(MainActivity.this, WorkService.class).putExtra("text", text).putExtra("pct", pct));
+                            serviceStarted = true;
+                        }
+                    } catch (Exception ignored) { }
+                }
+            });
+        }
+
+        /** Terminó la compresión: se va la notificación de avance; si la app no está a la vista, avisa el resultado. */
+        @JavascriptInterface
+        public void workDone(final String text) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    working = false;
+                    try {
+                        if (serviceStarted) startService(new Intent(MainActivity.this, WorkService.class).putExtra("stop", true));
+                    } catch (Exception e) {
+                        try { stopService(new Intent(MainActivity.this, WorkService.class)); } catch (Exception ignored) { }
+                    }
+                    serviceStarted = false;
+                    try {
+                        if (!resumed && text != null && !text.isEmpty()) {
+                            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(WorkService.ID_DONE, WorkService.done(MainActivity.this, text));
+                        }
+                    } catch (Exception ignored) { }
+                }
+            });
         }
 
         /** Mantiene la pantalla encendida mientras se comprime. */

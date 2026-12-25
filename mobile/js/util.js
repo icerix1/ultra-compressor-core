@@ -107,7 +107,7 @@ const blobToBase64 = (blob) => new Promise((res, rej) => {
 });
 
 /** Android: escribe el archivo de a bloques. Devuelve el id del archivo guardado, o -1 si falla. */
-async function nativeWrite(blob, name, share, opts = {}) {
+export async function nativeWrite(blob, name, share, opts = {}) {
   const id = opts.gallery ? native.beginGallery(name, opts.taken || 0) : native.begin(name, blob.type || '');
   if (id < 0) return -1;
   const CHUNK = 3 * 256 * 1024; // múltiplo de 3: los bloques base64 se pueden concatenar
@@ -147,6 +147,16 @@ export function ask(message, buttons) {
         h('div', { class: 'row center' }, buttons.map(([value, label]) => tb(label, () => done(value))))));
     document.body.append(overlay);
   });
+}
+
+/** Ventana sobre la pantalla con contenido propio. Devuelve la función que la cierra. */
+export function openModal(content, { wide = false, onclose = null } = {}) {
+  let open = true;
+  const close = () => { if (!open) return; open = false; overlay.remove(); if (onclose) onclose(); };
+  const overlay = h('div', { class: 'modal', onclick: (e) => { if (e.target === overlay) close(); } },
+    h('div', { class: 'modal-box' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true' }, content));
+  document.body.append(overlay);
+  return close;
 }
 
 const isGalleryMedia = (blob) => /^(image|video)\//.test(blob.type || '');
