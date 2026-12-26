@@ -192,7 +192,7 @@ export async function saveResults(items) {
     // Solo se borran los originales cuyo comprimido se guardó bien
     const list = replaceable.filter((it) => !it.failed).map((it) => ({ name: it.orig.name, size: it.orig.size }));
     native.replaceOriginals(JSON.stringify(list), lastId, JSON.stringify([
-      t('Original reemplazado por el comprimido'), t('Se conservó el original; el comprimido quedó guardado aparte'),
+      t('Original enviado a la papelera (30 días); quedó el comprimido'), t('Se conservó el original; el comprimido quedó guardado aparte'),
       t('No se encontró el original en la galería: el comprimido quedó guardado como copia')]));
   } else {
     native.view(lastId);

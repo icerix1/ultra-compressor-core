@@ -3,8 +3,9 @@
 import { h, tb, lf, menu, fmtSize, fmtTime, kindOf, kindGroup, GROUP_NAME, saveBlob, saveResults, nativeWrite, ask, shareBlob, canShareFiles, pickFiles, toast, native } from './util.js';
 import { prefs, savePrefs, recentsAdd } from './store.js';
 import { t } from './i18n.js';
+import { duplicatesDialog, heaviestDialog, trashDialog } from './ui-clean.js';
 import { compressFile, zipMany, estimateSize } from './compress.js';
-import { compareDialog, trimDialog, canScan, scanDevice, loadDeviceFile, deleteDeviceFiles, rememberNoGain, filterDialog, secondsFor, learnSpeed, fmtDuration } from './ui-extra.js';
+import { compareDialog, trimDialog, canScan, scanDevice, loadDeviceFile, mediaRequest, devItem, trashList, rememberNoGain, filterDialog, secondsFor, learnSpeed, fmtDuration } from './ui-extra.js';
 
 let root = null;
 // {id, file, kind, state:'wait'|'run'|'ok'|'err'|'kept', progress, result, outSize, error, trim, saved}
@@ -34,13 +35,14 @@ function stateText(q) {
   if (q.state === 'run') return `${t('Comprimiendo…')}${q.progress > 0 ? ' ' + Math.round(q.progress * 100) + '%' : ''}`;
   if (q.state === 'err') return t('Error');
   if (q.state === 'kept') return t('Sin cambios');
+  if (q.outSize > q.file.size) return `✓ ${t('convertido')}${q.saved ? ' · ' + t('guardado') : ''}`;
   return `✓ −${pct(q.file.size, q.outSize)}%${q.saved ? ' · ' + t('guardado') : ''}`;
 }
 
 // Opciones por tipo: mismos textos que la app de escritorio
 const OPTIONS = {
-  image: ['Imagen:', 'imgFormat', [['auto', 'Compresión IA (Mejor)'], ['jpeg', 'Convertir + comprimir a JPG (JPEG)'], ['png', 'Convertir + comprimir a PNG'], ['webp', 'Convertir + comprimir a WEBP']]],
-  video: ['Video:', 'videoAction', [['ai_best', 'Compresión IA (Mejor)'], ['keep_codec', 'Compresión (Compatibilidad 100%)'], ['mp4_solo', 'Cambiar formato a MP4'], ['mkv_solo', 'Cambiar formato a MKV']]],
+  image: ['Imagen:', 'imgFormat', [['auto', 'Compresión IA (Mejor)'], ['jpeg', 'Convertir + comprimir a JPG (JPEG)'], ['png', 'Convertir + comprimir a PNG'], ['webp', 'Convertir + comprimir a WEBP'], ['strip', 'Solo borrar datos ocultos (ubicación, cámara)']]],
+  video: ['Video:', 'videoAction', [['ai_best', 'Compresión IA (Mejor)'], ['keep_codec', 'Compresión (Compatibilidad 100%)'], ['mp4_solo', 'Cambiar formato a MP4'], ['mkv_solo', 'Cambiar formato a MKV'], ['audio_only', 'Extraer solo el audio'], ['gif', 'Convertir a GIF (hasta 12 s)']]],
   audio: ['Audio:', 'audioFormat', [['auto', 'Compresión IA (Mejor)'], ['aac', 'Convertir + comprimir a M4A (AAC)'], ['opus', 'Convertir + comprimir a OPUS']]],
   doc: ['Documento:', 'docMode', [['auto', 'Compresión IA (Mejor)'], ['raster', 'PDF: compresión máxima (páginas como imagen)'], ['ultra', 'Forzar salida ULTRA (.ultra)']]],
 };
@@ -147,7 +149,11 @@ export function render(el) {
         [t('Todo el audio'), () => scan('a')],
         null,
         [t('Una carpeta (incluye documentos)...'), () => scan('folder')],
-      ])) : null,
+        null,
+        [t('Los más pesados...'), () => { if (!running) heaviestDialog(addScanned); }],
+        [t('Buscar duplicados...'), () => { if (!running) duplicatesDialog(() => render(root)); }],
+      ]),
+      tb(`${t('Papelera')} (${trashList().length})`, () => trashDialog(() => render(root)), { id: 'btnTrash' })) : null,
     h('div', { class: 'tablebox' },
       h('table', { class: 'grid' },
         h('colgroup', null, h('col', { style: 'width:44%' }), h('col', { style: 'width:22%' }), h('col', { style: 'width:34%' })),
@@ -196,9 +202,17 @@ async function scan(kinds) {
     toast(t(denied ? 'Sin permiso para ver los archivos del teléfono' : files.length ? 'Esos archivos ya están en la lista' : 'No se encontraron archivos para comprimir'));
     return;
   }
+  addScanned(fresh);
+}
+
+/** Agrega archivos del teléfono a la lista y los deja elegidos (así se ven las opciones de todos los tipos). */
+function addScanned(files) {
+  const have = new Set(queue.filter((q) => q.file.dev).map((q) => q.file.dev.key));
+  const fresh = files.filter((f) => !have.has(f.dev.key));
+  if (!fresh.length) { toast(t('Esos archivos ya están en la lista')); return; }
   const first = seq + 1;
   addFiles(fresh);
-  selected = new Set(queue.filter((q) => q.id >= first).map((q) => q.id)); // así se ven las opciones de todos los tipos
+  selected = new Set(queue.filter((q) => q.id >= first).map((q) => q.id));
   render(root);
   toast(`${fresh.length} ${t('archivo(s)')} · ${fmtSize(fresh.reduce((s, f) => s + f.size, 0))}. ${t('Elegí las opciones y tocá Iniciar Compresión')}`);
 }
@@ -226,10 +240,11 @@ async function start() {
       t('Cada comprimido se guarda solo al terminar. ¿Qué hago con los originales?')];
     if (dev.some((q) => q.file.dev.doc)) lines.push(t('Los archivos de una carpeta nunca se borran: el comprimido queda como copia.'));
     const canReplace = native.canReplace() && dev.some((q) => !q.file.dev.doc);
-    devMode = await ask(lines.join('\n'), [canReplace && ['replace', t('Reemplazar')], ['copy', t('Conservar')], [null, t('Cancelar')]].filter(Boolean));
+    if (canReplace) lines.push(t('A la papelera: se pueden recuperar durante 30 días, pero el espacio se libera recién al vaciarla.'));
+    devMode = await ask(lines.join('\n'), [canReplace && ['trash', t('Reemplazar (originales a la papelera)')], canReplace && ['delete', t('Reemplazar y borrar ya')], ['copy', t('Conservar')], [null, t('Cancelar')]].filter(Boolean));
     if (!devMode) return;
     // Mucho para borrar: por tandas se libera espacio durante el proceso (hace falta si el teléfono está lleno)
-    if (devMode === 'replace' && dev.reduce((s, q) => s + q.file.size, 0) > BATCH) {
+    if (devMode === 'delete' && dev.reduce((s, q) => s + q.file.size, 0) > BATCH) {
       const when = await ask(`${t('¿Cuándo borro los originales?')}\n${t('Por tandas va liberando espacio, pero la compresión espera tu confirmación cada vez. Al final conviene si lo dejás trabajando solo.')}`,
         [['batch', `${t('Cada')} ${fmtSize(BATCH)}`], ['end', t('Todo al final')], [null, t('Cancelar')]]);
       if (!when) return;
@@ -255,10 +270,10 @@ async function start() {
   let saveFails = 0, waitingBytes = 0, deleted = 0, declined = false;
   // Borra los originales ya comprimidos y guardados (Android pide confirmación; con la app en segundo plano espera a que vuelvas)
   const flush = async (q) => {
-    if (devMode !== 'replace' || declined || !toDelete.length) return false;
+    if (devMode === 'copy' || declined || !toDelete.length) return false;
     try { if (!native.isForeground()) native.work(t('Tocá para confirmar y liberar espacio'), Math.round(overall() * 100)); } catch { /* ignorar */ }
     const ids = toDelete.splice(0);
-    const n = await deleteDeviceFiles(ids);
+    const n = await mediaRequest(ids, devMode);
     deleted += n; waitingBytes = 0;
     if (n < ids.length) declined = true; // dijo que no: no se vuelve a preguntar
     if (q) note(q, true);
@@ -288,7 +303,7 @@ async function start() {
           rememberNoGain(q.file);
         } else if ((await saveDev(q, r)) >= 0 || ((await flush(q)) && (await saveDev(q, r)) >= 0)) { // sin espacio: libera y reintenta
           q.saved = true; saveFails = 0;
-          if (!q.file.dev.doc) { toDelete.push(q.file.dev.id); waitingBytes += q.file.size; }
+          if (!q.file.dev.doc) { toDelete.push(devItem(q.file)); waitingBytes += q.file.size; }
           if (batches && waitingBytes >= BATCH) await flush(q);
         } else {
           q.state = 'err'; q.error = t('No se pudo guardar el archivo');
@@ -313,8 +328,9 @@ async function start() {
   try { native?.workDone?.(`${t('¡Listo!')} ${t('Ahorro total')}: ${fmtSize(orig - out)} (${pct(orig, out)}%)`); } catch { /* ignorar */ }
   if (queue.some((q) => q.state === 'ok')) toast(t('¡Listo!'));
   // Reemplazo: recién ahora, con los comprimidos ya guardados, se borran los originales (Android pide confirmación)
-  if (devMode === 'replace' && (toDelete.length || deleted)) {
+  if (devMode !== 'copy' && (toDelete.length || deleted)) {
     await flush(null);
-    toast(deleted ? `${deleted} ${t('originales reemplazados por su versión comprimida')}` : t('Se conservaron los originales; los comprimidos quedaron guardados aparte'));
+    render(root);
+    toast(deleted ? `${deleted} ${t(devMode === 'trash' ? 'originales enviados a la papelera (30 días). Vaciala para liberar el espacio' : 'originales reemplazados por su versión comprimida')}` : t('Se conservaron los originales; los comprimidos quedaron guardados aparte'));
   }
 }

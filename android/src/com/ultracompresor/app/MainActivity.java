@@ -82,6 +82,7 @@ public class MainActivity extends Activity {
     private final Map<Integer, Pending> saved = new HashMap<>();
     private final Map<String, Uri> originals = new HashMap<>();
     private String replaceJson, replaceMsgs;
+    private volatile String lastReplaced = "[]", replacedPending = "[]";
 
     // "Buscar en el teléfono": archivos encontrados (id -> Uri) y último resultado para la página
     private final Map<Integer, Uri> devById = new HashMap<>();
@@ -93,6 +94,24 @@ public class MainActivity extends Activity {
     private final List<Uri> captures = new ArrayList<>();
     // Trabajo en segundo plano
     private boolean working, resumed, askedNotif, serviceStarted;
+
+    /** Deja leer solo los primeros n bytes de un flujo. */
+    private static class Slice extends java.io.FilterInputStream {
+        private long left;
+        Slice(InputStream in, long n) { super(in); left = n; }
+        @Override public int read() throws java.io.IOException {
+            if (left <= 0) return -1;
+            int b = super.read();
+            if (b >= 0) left--;
+            return b;
+        }
+        @Override public int read(byte[] b, int off, int len) throws java.io.IOException {
+            if (left <= 0) return -1;
+            int n = super.read(b, off, (int) Math.min(len, left));
+            if (n > 0) left -= n;
+            return n;
+        }
+    }
 
     /** WebView que sigue trabajando aunque la app no esté a la vista (mientras hay una compresión en curso). */
     private class BgWebView extends WebView {
@@ -227,6 +246,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { }
     }
 
+    private static final Pattern ANY_MEDIA_URI = Pattern.compile("content://media/external[^/]*/(images|video|audio)/media/\\d+");
     private static final Pattern MEDIA_URI = Pattern.compile("content://media/external[^/]*/(images|video)/media/\\d+");
 
     /** Traduce la dirección con la que llegó el archivo a su entrada en la galería, si se puede saber con certeza. */
@@ -297,6 +317,7 @@ public class MainActivity extends Activity {
     /** Pide a Android borrar los originales (Android muestra su propia confirmación) y después abre la galería. */
     private void startReplace(boolean afterPermission) {
         List<Uri> targets = new ArrayList<>();
+        JSONArray record = new JSONArray();
         boolean missing = false;
         try {
             JSONArray arr = new JSONArray(replaceJson);
@@ -309,7 +330,12 @@ public class MainActivity extends Activity {
                 Uri t = toMediaUri(src);
                 if (t == null && hasMediaPermission()) t = findInGallery(name, size);
                 if (t == null) missing = true;
-                else if (!targets.contains(t)) targets.add(t);
+                else if (!targets.contains(t)) {
+                    targets.add(t);
+                    JSONObject r = new JSONObject();
+                    r.put("key", t.toString()); r.put("name", name); r.put("size", size);
+                    record.put(r);
+                }
             }
         } catch (Exception e) {
             missing = true;
@@ -324,7 +350,9 @@ public class MainActivity extends Activity {
             return;
         }
         try {
-            PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), targets);
+            // A la papelera del teléfono: se puede recuperar durante 30 días
+            replacedPending = record.toString();
+            PendingIntent pi = MediaStore.createTrashRequest(getContentResolver(), targets, true);
             startIntentSenderForResult(pi.getIntentSender(), REQ_DELETE, null, 0, 0, 0);
         } catch (Exception e) {
             say(2);
@@ -497,7 +525,18 @@ public class MainActivity extends Activity {
                     Uri src;
                     synchronized (devById) { src = devById.get(id); }
                     if (src == null) return status(404, "Not Found");
-                    return new WebResourceResponse("application/octet-stream", null, getContentResolver().openInputStream(src));
+                    InputStream in = getContentResolver().openInputStream(src);
+                    String o = url.getQueryParameter("o"), n = url.getQueryParameter("n");
+                    if (o != null && n != null) { // solo un tramo del archivo (para comparar duplicados sin leerlo entero)
+                        long skip = Long.parseLong(o);
+                        while (skip > 0) {
+                            long done = in.skip(skip);
+                            if (done <= 0) { if (in.read() < 0) break; done = 1; }
+                            skip -= done;
+                        }
+                        in = new Slice(in, Long.parseLong(n));
+                    }
+                    return new WebResourceResponse("application/octet-stream", null, in);
                 }
                 if (path.contains("..")) return status(404, "Not Found");
                 InputStream in = getAssets().open("www" + path);
@@ -616,6 +655,7 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_DELETE) {
             say(resultCode == RESULT_OK ? 0 : 1);
+            if (resultCode == RESULT_OK) { lastReplaced = replacedPending; fire("ultra-replaced"); }
             viewSaved(replaceViewId);
             return;
         }
@@ -884,6 +924,42 @@ public class MainActivity extends Activity {
                 @Override public void run() {
                     for (Uri u : captures) dropCapture(u);
                     captures.clear();
+                }
+            });
+        }
+
+        /** Originales que el último "Reemplazar" mandó a la papelera: JSON [{key, name, size}]. */
+        @JavascriptInterface
+        public String lastReplaced() {
+            String r = lastReplaced;
+            lastReplaced = "[]";
+            return r;
+        }
+
+        /**
+         * Pide a Android (que muestra su confirmación) mandar a la papelera, restaurar o borrar fotos, videos o audio.
+         * kind: "trash" | "restore" | "delete"; urisJson: lista de direcciones content://media/... Avisa con
+         * "ultra-deleted-ok" o "ultra-deleted-fail".
+         */
+        @JavascriptInterface
+        public void mediaRequest(final String kind, final String urisJson) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        List<Uri> targets = new ArrayList<>();
+                        JSONArray arr = new JSONArray(urisJson);
+                        for (int i = 0; i < arr.length(); i++) {
+                            String u = arr.getString(i);
+                            if (ANY_MEDIA_URI.matcher(u).matches()) targets.add(Uri.parse(u));
+                        }
+                        if (targets.isEmpty() || Build.VERSION.SDK_INT < 30) { fire("ultra-deleted-fail"); return; }
+                        PendingIntent pi = "delete".equals(kind)
+                                ? MediaStore.createDeleteRequest(getContentResolver(), targets)
+                                : MediaStore.createTrashRequest(getContentResolver(), targets, "trash".equals(kind));
+                        startIntentSenderForResult(pi.getIntentSender(), REQ_DELETE_DEV, null, 0, 0, 0);
+                    } catch (Exception e) {
+                        fire("ultra-deleted-fail");
+                    }
                 }
             });
         }

@@ -90,7 +90,7 @@ export function rememberNoGain(f) {
  * Devuelve {files, denied}: solo los tipos que la app sabe comprimir, como archivos "livianos"
  * (nombre, tamaño y de dónde leerlos); el contenido se carga recién cuando le toca a cada uno.
  */
-export async function scanDevice(kinds) {
+export async function scanDevice(kinds, { all = false } = {}) {
   const wait = once('ultra-scan');
   if (kinds === 'folder') native.scanFolder(); else native.scan(kinds);
   await wait;
@@ -102,7 +102,7 @@ export async function scanDevice(kinds) {
   const files = [];
   for (const it of res.items || []) {
     const f = { name: it.name, size: it.size, type: it.type || '', lastModified: it.date || 0, dev: { id: it.id, key: it.key, url: it.url, doc: !!it.doc, path: String(it.path || '').replace(/\/+$/, ''), dur: it.dur || 0, w: it.w || 0, h: it.h || 0 } };
-    if (!allowed.includes(kindOf(f)) || s.has(`${f.name}|${f.size}`)) continue;
+    if (!all && (!allowed.includes(kindOf(f)) || s.has(`${f.name}|${f.size}`))) continue; // all: para limpieza, sin filtrar por tipo
     files.push(f);
   }
   return { files, denied: res.perm === false };
@@ -115,19 +115,51 @@ export async function loadDeviceFile(f) {
   return new File([await resp.blob()], f.name, { type: f.type, lastModified: f.lastModified || Date.now() });
 }
 
-/** Borra originales del teléfono (Android pide confirmación). Devuelve cuántos se borraron. */
-export async function deleteDeviceFiles(ids) {
-  let deleted = 0;
-  const CHUNK = 1500; // cada pedido de borrado tiene un límite de tamaño
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    if (!native.isForeground()) await once('ultra-resume'); // la confirmación solo se puede mostrar con la app a la vista
-    const part = ids.slice(i, i + CHUNK);
-    const wait = once('ultra-deleted-ok', 'ultra-deleted-fail');
-    native.deleteDevice(JSON.stringify(part));
-    if ((await wait) === 'ultra-deleted-ok') deleted += part.length; else break;
-  }
-  return deleted;
+// ------------------------------------------------------------ Papelera (la del teléfono: guarda 30 días)
+// Android no deja listar lo que otra app mandó a la papelera, así que la app anota lo que mandó ella.
+const TRASH_KEY = 'ultra.trash.v1';
+export const TRASH_DAYS = 30;
+export function trashList() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(TRASH_KEY) || '[]'); } catch { list = []; }
+  const limit = Date.now() - TRASH_DAYS * 864e5;
+  return list.filter((x) => x && x.key && x.at > limit); // pasados los 30 días Android ya los borró
 }
+const trashSave = (list) => { try { localStorage.setItem(TRASH_KEY, JSON.stringify(list.slice(-5000))); } catch { /* ignorar */ } };
+export function trashAdd(items) {
+  const list = trashList(), have = new Set(list.map((x) => x.key));
+  for (const it of items) if (it.key && !have.has(it.key)) list.push({ key: it.key, name: it.name, size: it.size, at: Date.now() });
+  trashSave(list);
+}
+export function trashForget(keys) {
+  const gone = new Set(keys);
+  trashSave(trashList().filter((x) => !gone.has(x.key)));
+}
+// "Reemplazar" al guardar un solo archivo: la parte nativa avisa qué originales mandó a la papelera
+if (native && native.lastReplaced) {
+  window.addEventListener('ultra-replaced', () => { try { trashAdd(JSON.parse(native.lastReplaced() || '[]')); } catch { /* ignorar */ } });
+}
+
+/**
+ * Pide a Android (que muestra su confirmación) mandar a la papelera, restaurar o borrar fotos, videos o audio.
+ * items: [{key, name, size}]; mode: 'trash' | 'restore' | 'delete'. Devuelve cuántos se procesaron.
+ */
+export async function mediaRequest(items, mode) {
+  if (!native || !native.mediaRequest) return 0;
+  let done = 0;
+  const CHUNK = 1500; // cada pedido tiene un límite de tamaño
+  for (let i = 0; i < items.length; i += CHUNK) {
+    if (!native.isForeground()) await once('ultra-resume'); // la confirmación solo se puede mostrar con la app a la vista
+    const part = items.slice(i, i + CHUNK);
+    const wait = once('ultra-deleted-ok', 'ultra-deleted-fail');
+    native.mediaRequest(mode, JSON.stringify(part.map((x) => x.key)));
+    if ((await wait) !== 'ultra-deleted-ok') break;
+    done += part.length;
+    if (mode === 'trash') trashAdd(part); else trashForget(part.map((x) => x.key));
+  }
+  return done;
+}
+export const devItem = (f) => ({ key: f.dev.key, name: f.name, size: f.size });
 
 // ------------------------------------------------------------ Filtros de la búsqueda
 const FILTER_KEY = 'ultra.filter.v1';

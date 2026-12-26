@@ -1,6 +1,8 @@
 // Motores de compresión por tipo de archivo. Todo corre en el teléfono: nada se sube a internet.
 import { extOf, baseOf, kindOf, canvasToBlob, makeCanvas, uniqueName } from './util.js';
 import { t } from './i18n.js';
+import { encodeGif } from './gif.js';
+import { stripMetadata } from './metadata.js';
 
 const lib = {
   fflate: () => import('../vendor/fflate.js'),
@@ -24,7 +26,10 @@ const promisify = (fn, ...args) => new Promise((res, rej) => fn(...args, (err, o
 export async function compressFile(file, opts, onProgress = () => {}) {
   const kind = kindOf(file);
   let r;
-  if (kind === 'image') r = await compressImage(file, opts);
+  if (kind === 'image' && opts.imgFormat === 'strip') r = await cleanImage(file);
+  else if (kind === 'image') r = await compressImage(file, opts);
+  else if (kind === 'video' && opts.videoAction === 'audio_only') r = await videoToAudio(file, opts, onProgress);
+  else if (kind === 'video' && opts.videoAction === 'gif') r = await videoToGif(file, opts, onProgress);
   else if (kind === 'video') r = await compressVideo(file, opts, onProgress);
   else if (kind === 'audio') r = await compressAudio(file, opts, onProgress);
   else if (opts.forceUltra && kind !== 'ultra') r = await packUltra(file); // "Forzar salida ULTRA"
@@ -162,12 +167,15 @@ export function estimateSize(f, kind, opts) {
   const e = extOf(f.name), lv = opts.level || 'balanced';
   let ratio = 0.8;
   if (kind === 'image') {
+    if (opts.imgFormat === 'strip') return Math.round(f.size * 0.995);
     if (['jpg', 'jpeg'].includes(e)) ratio = opts.imgFormat === 'png' ? 1 : { high: 0.7, balanced: 0.5, max: 0.35 }[lv];
     else if (['png', 'bmp', 'tif', 'tiff'].includes(e)) ratio = opts.imgFormat === 'png' ? 0.9 : 0.55;
     else ratio = 0.9; // webp, heic, avif: ya vienen comprimidas
   } else if (kind === 'video') {
     const action = opts.videoAction || 'ai_best';
     if (action === 'mp4_solo' || action === 'mkv_solo') return f.size;
+    if (action === 'audio_only') return Math.round(f.size * 0.08);
+    if (action === 'gif') return Math.min(f.size, 4e6);
     const d = f.dev || {};
     ratio = { high: 0.75, balanced: 0.6, max: 0.45 }[lv];
     if (d.dur > 0 && d.w > 0 && d.h > 0) {
@@ -334,12 +342,61 @@ export async function compressAudio(file, opts, onProgress = () => {}) {
     const r = await runConversion(M, file, makeFormat, {
       video: { discard: true },
       audio: { codec, bitrate: rate, forceTranscode: true },
+      ...(opts.trim && opts.trim.end > opts.trim.start ? { trim: { start: opts.trim.start, end: opts.trim.end } } : {}),
     }, onProgress);
     if (!r) continue;
     const mime = ext === 'm4a' ? 'audio/mp4' : 'audio/ogg';
     return { blob: new Blob([r.buffer], { type: mime }), name: `${baseOf(file.name)}.${ext}`, method: `${codec.toUpperCase()} ${Math.round(rate / 1000)} kbps` };
   }
   throw new Error(t('Este teléfono no puede convertir ese audio'));
+}
+
+/** "Extraer solo el audio": deja la pista de sonido de un video en un archivo M4A (u Opus). */
+async function videoToAudio(file, opts, onProgress) {
+  let r;
+  try { r = await compressAudio(file, { ...opts, audioFormat: 'aac' }, onProgress); }
+  catch { throw new Error(t('No se pudo extraer el audio (¿el video tiene sonido?)')); }
+  return { ...r, method: `${t('Solo audio')} · ${r.method}`, converted: true };
+}
+
+/** "Convertir a GIF": hasta 12 segundos (o el tramo recortado), 10 cuadros por segundo, 360 px de lado mayor. */
+async function videoToGif(file, opts, onProgress) {
+  const M = await lib.media();
+  const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) throw new Error(t('No se pudo leer el video'));
+    const [vw, vh, dur, first] = await Promise.all([track.getDisplayWidth(), track.getDisplayHeight(), input.computeDuration(), track.getFirstTimestamp()]);
+    const MAX_SECS = 12, FPS = 10;
+    const start = opts.trim ? opts.trim.start : Math.max(0, first);
+    const end = Math.min(dur, opts.trim ? opts.trim.end : Infinity, start + MAX_SECS);
+    const k = Math.min(1, 360 / Math.max(vw, vh));
+    const w = Math.max(2, Math.round(vw * k)), hh = Math.max(2, Math.round(vh * k));
+    const times = [];
+    for (let s = start; s < end - 0.001; s += 1 / FPS) times.push(s);
+    if (!times.length) throw new Error(t('No se pudo leer el video'));
+    const sink = new M.CanvasSink(track, { width: w, height: hh, fit: 'fill' });
+    const c = makeCanvas(w, hh), ctx = c.getContext('2d', { willReadFrequently: true });
+    const frames = [];
+    for await (const got of sink.canvasesAtTimestamps(times)) {
+      if (got) { ctx.drawImage(got.canvas, 0, 0, w, hh); frames.push(ctx.getImageData(0, 0, w, hh).data); }
+      onProgress(Math.min(0.9, (frames.length / times.length) * 0.9));
+    }
+    if (!frames.length) throw new Error(t('Este teléfono no puede convertir ese video'));
+    const blob = encodeGif(frames, w, hh, Math.round(100 / FPS));
+    onProgress(1);
+    return { blob, name: `${baseOf(file.name)}.gif`, method: `GIF ${w}×${hh} · ${(frames.length / FPS).toFixed(1)} s`, converted: true };
+  } finally {
+    try { input.dispose(); } catch { /* ignorar */ }
+  }
+}
+
+/** "Solo borrar datos ocultos": saca ubicación, modelo de cámara, etc. La imagen no se toca. */
+async function cleanImage(file) {
+  const r = await stripMetadata(file);
+  if (!r) throw new Error(t('Ese formato no se puede limpiar sin recomprimir: usá la compresión normal, que también borra esos datos'));
+  if (r.removed <= 0) return { blob: file, name: file.name, method: t('No tenía datos ocultos'), kept: true };
+  return { blob: r.blob, name: file.name, method: `${t('Datos ocultos borrados')}${r.gps ? ` (${t('tenía ubicación GPS')})` : ''}`, converted: true };
 }
 
 // ============================================================ PDF
