@@ -404,6 +404,7 @@ public class MainActivity extends Activity {
     private JSONObject item(Uri u, String name, long size, String type, long dateMs, boolean doc, String path) throws Exception {
         JSONObject o = new JSONObject();
         int n = register(u);
+        synchronized (originals) { originals.put(key(name, size), u); }
         o.put("id", n); o.put("key", u.toString()); o.put("name", name); o.put("size", size);
         o.put("type", type == null ? "" : type); o.put("date", dateMs); o.put("url", "/__dev/" + n); o.put("doc", doc);
         o.put("path", path == null ? "" : path);
@@ -519,6 +520,23 @@ public class MainActivity extends Activity {
                     if (src == null) return status(404, "Not Found");
                     InputStream in = getContentResolver().openInputStream(src);
                     return new WebResourceResponse("application/octet-stream", null, in);
+                }
+                if (path.equals("/__orig")) {
+                    // Formatos que el motor web no abre (HEIC/HEIF): los decodifica Android y los entrega como JPEG
+                    Uri src;
+                    synchronized (originals) { src = originals.get(key(url.getQueryParameter("name"), Long.parseLong(url.getQueryParameter("size")))); }
+                    if (src == null) return status(404, "Not Found");
+                    android.graphics.Bitmap bmp = android.graphics.ImageDecoder.decodeBitmap(
+                            android.graphics.ImageDecoder.createSource(getContentResolver(), src),
+                            new android.graphics.ImageDecoder.OnHeaderDecodedListener() {
+                                @Override public void onHeaderDecoded(android.graphics.ImageDecoder d, android.graphics.ImageDecoder.ImageInfo info, android.graphics.ImageDecoder.Source s2) {
+                                    d.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                                }
+                            });
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 96, bos);
+                    bmp.recycle();
+                    return new WebResourceResponse("image/jpeg", null, new ByteArrayInputStream(bos.toByteArray()));
                 }
                 if (path.startsWith("/__dev/")) {
                     int id = Integer.parseInt(path.substring("/__dev/".length()));
@@ -962,6 +980,12 @@ public class MainActivity extends Activity {
                     }
                 }
             });
+        }
+
+        /** La app puede abrir por su cuenta imágenes que el motor web no (HEIC/HEIF). */
+        @JavascriptInterface
+        public boolean canDecode() {
+            return true;
         }
 
         @JavascriptInterface

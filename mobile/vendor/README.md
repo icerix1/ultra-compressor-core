@@ -8,3 +8,5 @@
 | pdf-lib.esm.min.js | pdf-lib | 1.17.1 | MIT |
 | pdf.min.mjs, pdf.worker.min.mjs | pdfjs-dist (legacy build) | 6.5.438 | Apache-2.0 |
 | mediabunny.min.mjs | mediabunny | 1.66.8 | MPL-2.0 |
+| 7zz.es6.js, 7zz.wasm | 7z-wasm (7-Zip) | 1.2.0 | LGPL-2.1 + restricción unRAR (ver licencia de 7-Zip) |
+| utif.js | utif2 | 4.1.0 | MIT |

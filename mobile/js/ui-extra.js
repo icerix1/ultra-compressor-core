@@ -97,7 +97,7 @@ export async function scanDevice(kinds, { all = false } = {}) {
   let res = {};
   try { res = JSON.parse(native.scanResult() || '{}'); } catch { res = {}; }
   if (!res.ok) return { files: [], denied: false, cancelled: !!res.cancel };
-  const allowed = kinds === 'folder' ? ['image', 'video', 'audio', 'pdf', 'office'] : ['image', 'video', 'audio'];
+  const allowed = kinds === 'folder' ? ['image', 'gif', 'video', 'audio', 'pdf', 'office', 'text', 'other'] : ['image', 'gif', 'video', 'audio'];
   const s = skipSet();
   const files = [];
   for (const it of res.items || []) {

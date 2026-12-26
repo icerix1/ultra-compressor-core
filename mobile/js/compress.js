@@ -3,6 +3,8 @@ import { extOf, baseOf, kindOf, canvasToBlob, makeCanvas, uniqueName } from './u
 import { t } from './i18n.js';
 import { encodeGif } from './gif.js';
 import { stripMetadata } from './metadata.js';
+import { compressZipImages, compressPdfImages, gifToVideo, stillFromMotion, tiffToPdf, minifySvg, pack7z } from './more-formats.js';
+import { native } from './util.js';
 
 const lib = {
   fflate: () => import('../vendor/fflate.js'),
@@ -26,23 +28,47 @@ const promisify = (fn, ...args) => new Promise((res, rej) => fn(...args, (err, o
 export async function compressFile(file, opts, onProgress = () => {}) {
   const kind = kindOf(file);
   let r;
+  const ext = extOf(file.name);
   if (kind === 'image' && opts.imgFormat === 'strip') r = await cleanImage(file);
+  else if (kind === 'image' && opts.imgFormat === 'still') r = await motionStill(file);
+  else if (kind === 'image' && (ext === 'tif' || ext === 'tiff')) r = await tiffToPdf(file, opts, onProgress);
   else if (kind === 'image') r = await compressImage(file, opts);
+  else if (kind === 'gif') r = await gifToVideo(file, opts, onProgress);
   else if (kind === 'video' && opts.videoAction === 'audio_only') r = await videoToAudio(file, opts, onProgress);
   else if (kind === 'video' && opts.videoAction === 'gif') r = await videoToGif(file, opts, onProgress);
   else if (kind === 'video') r = await compressVideo(file, opts, onProgress);
   else if (kind === 'audio') r = await compressAudio(file, opts, onProgress);
   else if (opts.forceUltra && kind !== 'ultra') r = await packUltra(file); // "Forzar salida ULTRA"
   else if (kind === 'pdf') r = await compressPdf(file, opts, onProgress);
-  else if (kind === 'office' || kind === 'zip') r = await recompressZip(file);
-  else if (kind === 'ultra') r = { blob: file, name: file.name, method: t('Ya es .ultra'), kept: true };
-  else r = opts.otherMode === 'ultra' ? await packUltra(file) : await zipSingle(file);
+  else if (kind === 'office' || ext === 'cbz') r = await compressZipImages(file, opts, onProgress); // recomprime las fotos de adentro
+  else if (kind === 'zip') r = await recompressZip(file);
+  else if (kind === 'ultra' || kind === 'archive') r = { blob: file, name: file.name, method: t(kind === 'ultra' ? 'Ya es .ultra' : 'Ya está comprimido'), kept: true };
+  else if (ext === 'svg') r = (await minifySvg(file, opts)) || (await packOther(file, opts));
+  else r = await packOther(file, opts);
 
   // Nunca entregar algo más grande que el original (salvo cambio de formato pedido)
   if (!r.kept && !r.converted && r.blob.size >= file.size) {
     return { blob: file, name: file.name, method: t('Ya estaba optimizado'), kept: true };
   }
   return r;
+}
+
+/** Archivos sin compresor propio (texto, planos DWG/DXF, CSV…): 7z con LZMA2, que comprime bastante más que ZIP. */
+async function packOther(file, opts) {
+  if (opts.otherMode === 'ultra') return packUltra(file);
+  try {
+    const blob = await pack7z([{ name: file.name, blob: file }]);
+    return { blob, name: `${file.name}.7z`, method: '7z (LZMA2)' };
+  } catch {
+    return zipSingle(file); // sin soporte de 7-Zip en este teléfono
+  }
+}
+
+/** "Quitar el video de las fotos con movimiento": deja solo la foto, sin recomprimirla. */
+async function motionStill(file) {
+  const r = await stillFromMotion(file);
+  if (!r) return { blob: file, name: file.name, method: t('No es una foto con movimiento'), kept: true };
+  return { blob: r.blob, name: file.name, method: t('Foto con movimiento: se quitó el video'), converted: true };
 }
 
 // ============================================================ IMÁGENES
@@ -60,6 +86,13 @@ async function decodeImage(file) {
       await img.decode();
       return img;
     } catch {
+      // App Android: el sistema sabe abrir formatos que el motor web no (HEIC/HEIF)
+      if (native && native.canDecode && native.canDecode()) {
+        try {
+          const r = await fetch(`/__orig?name=${encodeURIComponent(file.name)}&size=${file.size}`);
+          if (r.ok) return await createImageBitmap(await r.blob());
+        } catch { /* sigue al error */ }
+      }
       throw new Error(t('Este teléfono no puede abrir ese formato de imagen'));
     } finally {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -168,6 +201,7 @@ export function estimateSize(f, kind, opts) {
   let ratio = 0.8;
   if (kind === 'image') {
     if (opts.imgFormat === 'strip') return Math.round(f.size * 0.995);
+    if (opts.imgFormat === 'still') return Math.round(f.size * 0.6);
     if (['jpg', 'jpeg'].includes(e)) ratio = opts.imgFormat === 'png' ? 1 : { high: 0.7, balanced: 0.5, max: 0.35 }[lv];
     else if (['png', 'bmp', 'tif', 'tiff'].includes(e)) ratio = opts.imgFormat === 'png' ? 0.9 : 0.55;
     else ratio = 0.9; // webp, heic, avif: ya vienen comprimidas
@@ -188,15 +222,22 @@ export function estimateSize(f, kind, opts) {
       return Math.round(Math.min(f.size * 0.9, ((bitrate + Math.min(srcAudio, AUDIO_BR[lv] || AUDIO_BR.balanced)) * dur) / 8));
     }
   } else if (kind === 'audio') {
+    if (opts.audioFormat === 'voice') return Math.round(f.size * (['wav', 'flac', 'wma'].includes(e) ? 0.03 : 0.25));
     ratio = ['wav', 'flac', 'wma'].includes(e) ? 0.12 : ['ogg', 'oga', 'opus', 'amr'].includes(e) ? 1 : 0.75;
+  } else if (kind === 'gif') {
+    ratio = 0.12;
   } else if (kind === 'pdf') {
-    ratio = opts.pdfMode === 'raster' ? 0.5 : 0.92;
-  } else if (kind === 'office' || kind === 'zip') {
-    ratio = 0.9;
+    ratio = opts.pdfMode === 'raster' ? 0.3 : 0.4;
+  } else if (kind === 'office') {
+    ratio = 0.35;
+  } else if (kind === 'zip') {
+    ratio = 0.95;
+  } else if (kind === 'archive') {
+    ratio = 1;
   } else if (kind === 'ultra') {
     ratio = 1;
   } else {
-    ratio = 0.4;
+    ratio = 0.2;
   }
   return Math.round(f.size * ratio);
 }
@@ -330,6 +371,7 @@ export async function compressVideo(file, opts, onProgress = () => {}) {
 export async function compressAudio(file, opts, onProgress = () => {}) {
   const M = await lib.media();
   const br = AUDIO_BR[opts.level] || AUDIO_BR.balanced;
+  const voice = opts.audioFormat === 'voice'; // grabaciones de voz: mono y bitrate bajo
   const wantOpus = opts.audioFormat === 'opus';
   const tries = wantOpus
     ? [['opus', () => new M.OggOutputFormat(), 'opus'], ['aac', () => new M.Mp4OutputFormat({ fastStart: 'in-memory' }), 'm4a']]
@@ -338,15 +380,15 @@ export async function compressAudio(file, opts, onProgress = () => {}) {
     let ok = false;
     try { ok = await M.canEncode(codec); } catch { ok = false; }
     if (!ok) continue;
-    const rate = codec === 'opus' ? Math.round(br * 0.8) : br; // Opus rinde más a igual calidad
+    const rate = voice ? (codec === 'opus' ? 20e3 : 32e3) : codec === 'opus' ? Math.round(br * 0.8) : br; // Opus rinde más a igual calidad
     const r = await runConversion(M, file, makeFormat, {
       video: { discard: true },
-      audio: { codec, bitrate: rate, forceTranscode: true },
+      audio: { codec, bitrate: rate, forceTranscode: true, ...(voice ? { numberOfChannels: 1 } : {}) },
       ...(opts.trim && opts.trim.end > opts.trim.start ? { trim: { start: opts.trim.start, end: opts.trim.end } } : {}),
     }, onProgress);
     if (!r) continue;
     const mime = ext === 'm4a' ? 'audio/mp4' : 'audio/ogg';
-    return { blob: new Blob([r.buffer], { type: mime }), name: `${baseOf(file.name)}.${ext}`, method: `${codec.toUpperCase()} ${Math.round(rate / 1000)} kbps` };
+    return { blob: new Blob([r.buffer], { type: mime }), name: `${baseOf(file.name)}.${ext}`, method: `${voice ? t('Voz (mono)') + ' · ' : ''}${codec.toUpperCase()} ${Math.round(rate / 1000)} kbps` };
   }
   throw new Error(t('Este teléfono no puede convertir ese audio'));
 }
@@ -405,16 +447,7 @@ const PDF_RASTER = { high: { dpi: 150, q: 0.78 }, balanced: { dpi: 115, q: 0.66 
 export async function compressPdf(file, opts, onProgress = () => {}) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (opts.pdfMode === 'raster') return rasterizePdf(file, bytes, opts, onProgress);
-  const { PDFDocument } = await lib.pdflib();
-  let doc;
-  try {
-    doc = await PDFDocument.load(bytes, { updateMetadata: false });
-  } catch (e) {
-    if (/encrypt/i.test(String(e && e.message))) throw new Error(t('El PDF está protegido con contraseña'));
-    throw new Error(t('No se pudo leer el PDF'));
-  }
-  const out = await doc.save({ useObjectStreams: true, addDefaultPage: false });
-  return { blob: new Blob([out], { type: 'application/pdf' }), name: file.name, method: t('PDF sin pérdida (reempaquetado)') };
+  return compressPdfImages(file, bytes, opts, onProgress); // recomprime las imágenes; el texto queda intacto
 }
 
 /** Compresión fuerte: cada página pasa a ser una imagen JPEG (ideal para escaneos). */

@@ -1,5 +1,10 @@
 // Idiomas: los textos se escriben en español y se traducen con esta tabla (igual que la app de escritorio)
 const EN = {
+  'Fotos con movimiento: quitar el video': 'Motion photos: remove the video', 'Modo voz (reuniones, notas de voz)': 'Voice mode (meetings, voice notes)', 'Voz (mono)': 'Voice (mono)',
+  'No es una foto con movimiento': 'Not a motion photo', 'Foto con movimiento: se quitó el video': 'Motion photo: video removed', 'Ya está comprimido': 'Already compressed',
+  'Imágenes internas recomprimidas': 'Embedded images recompressed', 'Imágenes del PDF recomprimidas': 'PDF images recompressed', 'texto intacto': 'text untouched', 'cuadros': 'frames',
+  'Este teléfono no puede convertir GIF': 'This phone cannot convert GIF', 'No se pudo leer el TIFF': 'Could not read the TIFF', 'página(s)': 'page(s)', 'SVG optimizado': 'Optimised SVG',
+  'No se pudo extraer (¿está dañado o tiene contraseña?)': 'Could not extract (damaged or password protected?)', 'Carpeta a ZIP': 'Folder to ZIP',
   'Solo borrar datos ocultos (ubicación, cámara)': 'Only remove hidden data (location, camera)', 'Extraer solo el audio': 'Extract audio only', 'convertido': 'converted', 'Convertir a GIF (hasta 12 s)': 'Convert to GIF (up to 12 s)',
   'Solo audio': 'Audio only', 'No se pudo extraer el audio (¿el video tiene sonido?)': 'Could not extract the audio (does the video have sound?)', 'No tenía datos ocultos': 'No hidden data found',
   'Datos ocultos borrados': 'Hidden data removed', 'tenía ubicación GPS': 'it had GPS location', 'Ese formato no se puede limpiar sin recomprimir: usá la compresión normal, que también borra esos datos': 'That format cannot be cleaned without recompressing: use normal compression, which also removes that data',

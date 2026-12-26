@@ -50,17 +50,22 @@ const EXT = {
   audio: ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'flac', 'wma', 'amr'],
   pdf: ['pdf'],
   office: ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'epub'],
+  gif: ['gif'],
   zip: ['zip', 'jar', 'apk', 'cbz'],
+  archive: ['7z', 'rar', 'tar', 'gz', 'tgz', 'xz', 'bz2', 'zst', 'cab', 'iso'],
   ultra: ['ultra'],
   text: ['txt', 'md', 'csv', 'json', 'xml', 'html', 'htm', 'log', 'ini', 'yml', 'yaml', 'py', 'js', 'css', 'svg', 'srt', 'tsv', 'rtf'],
 };
+
+const NOT_MEDIA = ['dxf', 'dwg', 'dwf', 'dgn', 'psd', 'ai', 'eps', 'cdr', 'xcf', 'ico'];
 
 /** Tipo de archivo según extensión (y MIME como respaldo). */
 export function kindOf(file) {
   const e = extOf(file.name);
   for (const [k, list] of Object.entries(EXT)) if (list.includes(e)) return k;
+  if (NOT_MEDIA.includes(e)) return 'other'; // planos y diseños: su tipo MIME dice "image/…" pero no son fotos
   const t = String(file.type || '');
-  if (t === 'image/gif') return 'other';
+  if (t === 'image/gif') return 'gif';
   if (t.startsWith('image/')) return 'image';
   if (t.startsWith('video/')) return 'video';
   if (t.startsWith('audio/')) return 'audio';
@@ -70,7 +75,7 @@ export function kindOf(file) {
 
 /** Nombre del tipo como lo muestra la app de escritorio. */
 export function kindGroup(kind) {
-  return kind === 'image' ? 'image' : kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'doc';
+  return kind === 'image' || kind === 'gif' ? 'image' : kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'doc';
 }
 export const GROUP_NAME = { image: 'Imagen', video: 'Video', audio: 'Audio', doc: 'Documento' };
 

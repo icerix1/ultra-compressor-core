@@ -41,9 +41,9 @@ function stateText(q) {
 
 // Opciones por tipo: mismos textos que la app de escritorio
 const OPTIONS = {
-  image: ['Imagen:', 'imgFormat', [['auto', 'Compresión IA (Mejor)'], ['jpeg', 'Convertir + comprimir a JPG (JPEG)'], ['png', 'Convertir + comprimir a PNG'], ['webp', 'Convertir + comprimir a WEBP'], ['strip', 'Solo borrar datos ocultos (ubicación, cámara)']]],
+  image: ['Imagen:', 'imgFormat', [['auto', 'Compresión IA (Mejor)'], ['jpeg', 'Convertir + comprimir a JPG (JPEG)'], ['png', 'Convertir + comprimir a PNG'], ['webp', 'Convertir + comprimir a WEBP'], ['strip', 'Solo borrar datos ocultos (ubicación, cámara)'], ['still', 'Fotos con movimiento: quitar el video']]],
   video: ['Video:', 'videoAction', [['ai_best', 'Compresión IA (Mejor)'], ['keep_codec', 'Compresión (Compatibilidad 100%)'], ['mp4_solo', 'Cambiar formato a MP4'], ['mkv_solo', 'Cambiar formato a MKV'], ['audio_only', 'Extraer solo el audio'], ['gif', 'Convertir a GIF (hasta 12 s)']]],
-  audio: ['Audio:', 'audioFormat', [['auto', 'Compresión IA (Mejor)'], ['aac', 'Convertir + comprimir a M4A (AAC)'], ['opus', 'Convertir + comprimir a OPUS']]],
+  audio: ['Audio:', 'audioFormat', [['auto', 'Compresión IA (Mejor)'], ['aac', 'Convertir + comprimir a M4A (AAC)'], ['opus', 'Convertir + comprimir a OPUS'], ['voice', 'Modo voz (reuniones, notas de voz)']]],
   doc: ['Documento:', 'docMode', [['auto', 'Compresión IA (Mejor)'], ['raster', 'PDF: compresión máxima (páginas como imagen)'], ['ultra', 'Forzar salida ULTRA (.ultra)']]],
 };
 const LEVELS = ['Nivel:', 'level', [['high', 'Alta calidad'], ['balanced', 'Equilibrado'], ['max', 'Máxima compresión']]];
