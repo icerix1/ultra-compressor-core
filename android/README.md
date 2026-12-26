@@ -11,6 +11,7 @@ servida desde el propio APK, y agrega lo que una página no puede hacer:
 - **Los más pesados** y **Buscar duplicados** (compara el contenido, no solo el nombre), con opción de comprimirlos o quitarlos.
 - Video: **extraer solo el audio** y **convertir a GIF** (hasta 12 s). Fotos: **borrar datos ocultos** (ubicación GPS, cámara) sin recomprimir.
 - **Más tipos de archivo**, apuntando a un 90 % de ahorro: Word/Excel/PowerPoint/ODF/EPUB/CBZ (recomprime las fotos de adentro), PDF (recomprime las imágenes y deja el texto intacto), GIF animado (a MP4), fotos con movimiento (quita el video), TIFF (a PDF), SVG, modo voz para audio, HEIC, y 7z (LZMA2) para planos DXF/DWG, CSV y texto. En Reconversión: extraer 7z, RAR, TAR, GZ y pasar una carpeta a ZIP.
+- **Más rápido y más liviano sin bajar la calidad**: saltea lo que ya viene comprimido (WhatsApp), empieza por lo que más libera, recomprime en paralelo las imágenes de los documentos, quita miniaturas de Office, PDF escaneado a blanco y negro, AVIF opcional, búsqueda de fotos parecidas y, como opción experimental, video con el codificador de Android (`VideoTranscoder.java`).
 - **Segundo plano**: mientras comprime muestra una notificación con el avance y sigue trabajando aunque salgas de la app o apagues la pantalla.
 - **Comparar** original y comprimido antes de guardar, y **Recortar video** (inicio y fin) antes de comprimir.
 - El resto de los archivos se guarda en **Descargas/UltraCompresor**. También abre el menú **Compartir** nativo.

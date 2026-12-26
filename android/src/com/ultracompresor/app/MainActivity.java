@@ -236,6 +236,11 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ Galería: abrir lo guardado y reemplazar el original
     private static String key(String name, long size) { return name + "|" + size; }
 
+    // ------------------------------------------------------------ Video con el motor de Android
+    private volatile String transStatus = "";
+    private volatile boolean transStop;
+    private java.io.File transFile() { return new java.io.File(getCacheDir(), "transcode.mp4"); }
+
     /** Anota nombre y tamaño de un archivo elegido o compartido, para poder ubicar el original después. */
     private void rememberOriginal(Uri uri) {
         if (uri == null) return;
@@ -520,6 +525,11 @@ public class MainActivity extends Activity {
                     if (src == null) return status(404, "Not Found");
                     InputStream in = getContentResolver().openInputStream(src);
                     return new WebResourceResponse("application/octet-stream", null, in);
+                }
+                if (path.equals("/__tmp/video")) {
+                    java.io.File f = transFile();
+                    if (!f.exists()) return status(404, "Not Found");
+                    return new WebResourceResponse("video/mp4", null, new java.io.FileInputStream(f));
                 }
                 if (path.equals("/__orig")) {
                     // Formatos que el motor web no abre (HEIC/HEIF): los decodifica Android y los entrega como JPEG
@@ -980,6 +990,46 @@ public class MainActivity extends Activity {
                     }
                 }
             });
+        }
+
+        /** Empieza a recomprimir un video ya conocido (elegido o encontrado en el teléfono). false = no se puede. */
+        @JavascriptInterface
+        public boolean transcode(String name, String size, final double factor, final double bpp) {
+            final Uri src;
+            final long bytes;
+            try { bytes = Long.parseLong(size); } catch (Exception e) { return false; }
+            synchronized (originals) { src = originals.get(key(name, bytes)); }
+            if (src == null || transStatus.startsWith("run:")) return false;
+            transStop = false;
+            transStatus = "run:0";
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    java.io.File out = transFile();
+                    try {
+                        out.delete();
+                        int[] r = VideoTranscoder.run(MainActivity.this, src, bytes, out, factor, bpp, new VideoTranscoder.Progress() {
+                            @Override public void at(double p) { transStatus = "run:" + p; }
+                            @Override public boolean stopped() { return transStop; }
+                        });
+                        transStatus = "ok:" + out.length() + ":" + r[0] + ":" + r[1] + ":" + r[2];
+                    } catch (Throwable e) {
+                        out.delete();
+                        transStatus = "err:" + e.getMessage();
+                    }
+                }
+            }, "transcode").start();
+            return true;
+        }
+
+        @JavascriptInterface
+        public String transcodeStatus() {
+            return transStatus;
+        }
+
+        @JavascriptInterface
+        public void transcodeClear() {
+            transStop = true;
+            if (!transStatus.startsWith("run:")) { transFile().delete(); transStatus = ""; }
         }
 
         /** La app puede abrir por su cuenta imágenes que el motor web no (HEIC/HEIF). */

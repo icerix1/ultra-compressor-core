@@ -3,7 +3,7 @@ import { extOf, baseOf, kindOf, canvasToBlob, makeCanvas, uniqueName } from './u
 import { t } from './i18n.js';
 import { encodeGif } from './gif.js';
 import { stripMetadata } from './metadata.js';
-import { compressZipImages, compressPdfImages, gifToVideo, stillFromMotion, tiffToPdf, minifySvg, pack7z } from './more-formats.js';
+import { compressZipImages, compressPdfImages, gifToVideo, stillFromMotion, tiffToPdf, minifySvg, pack7z, encodeAvif } from './more-formats.js';
 import { native } from './util.js';
 
 const lib = {
@@ -164,6 +164,8 @@ export async function compressImage(file, opts) {
   const tryJpeg = async () => add(await encodeCanvas(feat.alpha ? draw(true) : canvas, 'image/jpeg', q.jpeg), 'jpg', `JPEG q${Math.round(q.jpeg * 100)}`);
   const tryWebp = async () => add(await encodeCanvas(canvas, 'image/webp', q.webp), 'webp', `WebP q${Math.round(q.webp * 100)}`);
   const tryWebpLossless = async () => add(await encodeCanvas(canvas, 'image/webp', 1), 'webp', t('WebP sin pérdida'));
+  const AVIF_Q = { high: 64, balanced: 54, max: 44 };
+  const tryAvif = async () => add(await encodeAvif(feat.alpha ? draw(true) : canvas, AVIF_Q[opts.level] || 54), 'avif', `AVIF q${AVIF_Q[opts.level] || 54}`);
   const tryPng = async () => add(await encodeCanvas(canvas, 'image/png'), 'png', 'PNG');
 
   let fmt = opts.imgFormat || 'auto';
@@ -173,6 +175,7 @@ export async function compressImage(file, opts) {
   if (fmt === 'jpeg') jobs.push(tryJpeg());
   else if (fmt === 'webp') { jobs.push(tryWebp()); if (feat.graphic && !opts.fast) jobs.push(tryWebpLossless()); }
   else if (fmt === 'png') jobs.push(tryPng());
+  else if (fmt === 'avif') jobs.push(tryAvif());
   else if (opts.fast) jobs.push(tryWebp()); // modo rápido: un solo formato
   else {
     // Automático: probar varias técnicas y quedarse con la más chica
@@ -181,6 +184,7 @@ export async function compressImage(file, opts) {
     if (feat.graphic) jobs.push(tryWebpLossless(), tryPng());
   }
   await Promise.all(jobs);
+  if (!cands.length && fmt === 'avif') await tryWebp(); // el teléfono no pudo con AVIF
   if (!cands.length) await tryJpeg();
   if (!cands.length) throw new Error(t('No se pudo codificar la imagen'));
   try { src.close && src.close(); } catch { /* ignorar */ }
@@ -188,8 +192,68 @@ export async function compressImage(file, opts) {
   const best = cands.reduce((a, b) => (b.blob.size < a.blob.size ? b : a));
   const kindTxt = feat.graphic ? t('gráfico') : t('foto');
   const resized = scale < 1 ? ` · ${w}×${hh}` : '';
-  const converted = ['jpeg', 'webp', 'png'].includes(opts.imgFormat) && best.ext !== (srcFmt === 'jpeg' ? 'jpg' : srcFmt);
+  const converted = ['jpeg', 'webp', 'png', 'avif'].includes(opts.imgFormat) && best.ext !== (srcFmt === 'jpeg' ? 'jpg' : srcFmt);
   return { blob: best.blob, name: `${baseOf(file.name)}.${best.ext}`, method: `${best.method} (${kindTxt})${resized}`, converted };
+}
+
+// ============================================================ SALTEAR LO QUE NO VA A RENDIR
+const WA_NAME = /^(IMG|VID|AUD|PTT|STK)-\d{8}-WA\d+/i;
+/**
+ * ¿Este archivo ya viene tan comprimido que no vale la pena procesarlo? Se decide sin leerlo:
+ * por el nombre (lo que manda WhatsApp ya está comprimido) y por cuánto pesa para su tamaño y duración.
+ */
+export function likelyNoGain(f, kind, opts) {
+  const e = extOf(f.name), d = f.dev || {};
+  if (kind === 'image') {
+    if (opts.imgFormat !== 'auto' || !['jpg', 'jpeg', 'webp', 'avif'].includes(e)) return false;
+    if (e === 'avif' || WA_NAME.test(f.name)) return true;
+    return d.w > 0 && d.h > 0 && (f.size * 8) / (d.w * d.h) < 0.7; // bits por píxel
+  }
+  if (kind === 'video') {
+    if ((opts.videoAction || 'ai_best') !== 'ai_best' || opts.trim) return false;
+    if (WA_NAME.test(f.name)) return true;
+    const secs = (d.dur || 0) / 1000;
+    if (!(secs > 1 && d.w > 0 && d.h > 0)) return false;
+    const want = d.w * d.h * 30 * (BPP[opts.level] || BPP.balanced);
+    return (f.size * 8) / secs < want * 1.2;
+  }
+  if (kind === 'audio') {
+    if (opts.audioFormat === 'voice') return /^PTT-/i.test(f.name) || (e === 'opus' && (d.dur || 0) > 1000 && (f.size * 8) / (d.dur / 1000) < 40e3);
+    if ((opts.audioFormat || 'auto') !== 'auto') return false;
+    if (/^(AUD|PTT)-\d{8}-WA/i.test(f.name) || e === 'opus') return true;
+    const secs = (d.dur || 0) / 1000;
+    return secs > 1 && (f.size * 8) / secs < (AUDIO_BR[opts.level] || AUDIO_BR.balanced) * 1.15;
+  }
+  return false;
+}
+
+// ============================================================ VIDEO CON EL MOTOR DE ANDROID
+/**
+ * Comprime el video con el codificador propio del teléfono, leyendo y escribiendo directo en disco
+ * (el original nunca se carga en memoria). f: archivo o {name, size}. Devuelve el resultado, o null
+ * si no se pudo o no achicó (entonces sigue el motor web de siempre).
+ */
+export async function nativeVideo(f, opts, onProgress = () => {}) {
+  if (!native || !native.transcode || (opts.videoAction || 'ai_best') !== 'ai_best' || opts.trim) return null;
+  const lv = opts.level in BPP ? opts.level : 'balanced';
+  let ok = false;
+  try { ok = native.transcode(f.name, String(f.size), { high: 0.75, balanced: 0.62, max: 0.48 }[lv], BPP[lv]); } catch { ok = false; }
+  if (!ok) return null;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 400));
+    let st = '';
+    try { st = String(native.transcodeStatus()); } catch { return null; }
+    if (st.startsWith('run:')) { onProgress(Math.min(0.99, parseFloat(st.slice(4)) || 0)); continue; }
+    if (!st.startsWith('ok:')) return null;
+    const info = st.split(':'); // ok:<bytes>:<ancho>:<alto>:<kbps>
+    if (+info[1] >= f.size * 0.95) return null;
+    const res = await fetch(`/__tmp/video?t=${Date.now()}`);
+    if (!res.ok) return null;
+    const blob = new Blob([await res.blob()], { type: 'video/mp4' });
+    try { native.transcodeClear(); } catch { /* ignorar */ }
+    onProgress(1);
+    return { blob, name: `${baseOf(f.name)}.mp4`, method: `H.264 ${info[2]}×${info[3]} · ${info[4]} kbps · ${t('motor de Android')}` };
+  }
 }
 
 // ============================================================ VIDEO Y AUDIO
@@ -230,6 +294,8 @@ export function estimateSize(f, kind, opts) {
     ratio = ['wav', 'flac', 'wma'].includes(e) ? 0.12 : ['ogg', 'oga', 'opus', 'amr'].includes(e) ? 1 : 0.75;
   } else if (kind === 'gif') {
     ratio = 0.12;
+  } else if (kind === 'pdf' && opts.pdfMode === 'bw') {
+    ratio = 0.15;
   } else if (kind === 'pdf') {
     ratio = opts.pdfMode === 'raster' ? 0.3 : 0.4;
   } else if (kind === 'office') {
@@ -338,12 +404,12 @@ export async function compressVideo(file, opts, onProgress = () => {}) {
   const audio = srcAudio > 0 && srcAudio <= audioTarget * 1.25 ? {} : { bitrate: audioTarget };
 
   // Los codificadores de los teléfonos a veces se pasan del bitrate pedido. Si el resultado no
-  // baja de verdad, se reintenta más fuerte (menos bitrate y menos resolución).
+  // baja de verdad, se reintenta con menos bitrate (sin tocar la resolución).
   const first = { high: 0.75, balanced: 0.62, max: 0.48 }[opts.level] || 0.62;
   const attempts = [
     { cap: maxH, factor: first },
-    { cap: Math.min(maxH, 720), factor: first * 0.62 },
-    { cap: Math.min(maxH, 480), factor: first * 0.4 },
+    { cap: maxH, factor: first * 0.72 }, // se mantiene la resolución: solo se ajusta el bitrate
+    { cap: maxH, factor: first * 0.52 },
   ];
   // Con recorte se compara contra lo que pesaba ese tramo del original
   const part = trim && info.dur > 0 ? Math.min(1, (trim.end - trim.start) / info.dur) : 1;
@@ -373,7 +439,7 @@ export async function compressVideo(file, opts, onProgress = () => {}) {
   // Antes de comprimir todo el video se comprimen unos segundos de muestra para ver cuánto rinde este
   // teléfono con cada ajuste. Así se acierta de entrada en vez de recomprimir el video entero varias veces.
   const from = trim ? trim.start : 0, span = (trim ? trim.end - trim.start : info.dur) || 0;
-  let startAt = 0;
+  let startAt = 0, noGain = false;
   if (span > 24) {
     const SAMPLE = 4, s0 = from + span * 0.4;
     const audioBps = audio.bitrate ? audio.bitrate : srcAudio;
@@ -386,8 +452,11 @@ export async function compressVideo(file, opts, onProgress = () => {}) {
       if (pred < bestPred) { bestPred = pred; startAt = i; }
       onProgress(0.01 * (i + 1));
       if (pred <= expected * 0.85) break; // con margen, por si la muestra era más fácil que el resto
+      if (i === attempts.length - 1 && bestPred > expected * 1.25) noGain = true; // ni el ajuste más fuerte lo achica
     }
   }
+  // Ya está muy comprimido: no se pierde tiempo recomprimiéndolo entero
+  if (noGain) return { blob: file, name: file.name, method: t('Este video ya estaba muy comprimido: no se pudo achicar más'), kept: true };
   let best = null;
   for (const at of attempts.slice(startAt)) {
     const { outW, outH, bitrate } = plan(at);
@@ -482,14 +551,16 @@ const PDF_RASTER = { high: { dpi: 150, q: 0.78 }, balanced: { dpi: 115, q: 0.66 
 
 export async function compressPdf(file, opts, onProgress = () => {}) {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (opts.pdfMode === 'raster') return rasterizePdf(file, bytes, opts, onProgress);
+  if (opts.pdfMode === 'raster' || opts.pdfMode === 'bw') return rasterizePdf(file, bytes, opts, onProgress);
   return compressPdfImages(file, bytes, opts, onProgress); // recomprime las imágenes; el texto queda intacto
 }
 
 /** Compresión fuerte: cada página pasa a ser una imagen JPEG (ideal para escaneos). */
 async function rasterizePdf(file, bytes, opts, onProgress) {
   const [pdfjs, { PDFDocument }] = await Promise.all([lib.pdfjs(), lib.pdflib()]);
-  const cfg = PDF_RASTER[opts.level] || PDF_RASTER.balanced;
+  const bw = opts.pdfMode === 'bw'; // hojas escaneadas: blanco y negro puro, a buena resolución
+  const cfg = bw ? { dpi: 200 } : PDF_RASTER[opts.level] || PDF_RASTER.balanced;
+  const applyMode = bw ? (await import('./ui-scan.js')).applyMode : null;
   let src;
   try {
     src = await pdfjs.getDocument({ data: bytes.slice() }).promise;
@@ -511,8 +582,9 @@ async function rasterizePdf(file, bytes, opts, onProgress) {
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvasContext: ctx, canvas, viewport: vp }).promise;
-      const jpg = await canvasToBlob(canvas, 'image/jpeg', cfg.q);
-      const img = await out.embedJpg(new Uint8Array(await jpg.arrayBuffer()));
+      let img;
+      if (bw) img = await out.embedPng(new Uint8Array(await (await canvasToBlob(applyMode(canvas, 'bw'), 'image/png')).arrayBuffer()));
+      else img = await out.embedJpg(new Uint8Array(await (await canvasToBlob(canvas, 'image/jpeg', cfg.q)).arrayBuffer()));
       out.addPage([vp1.width, vp1.height]).drawImage(img, { x: 0, y: 0, width: vp1.width, height: vp1.height });
       canvas.width = canvas.height = 0;
       page.cleanup();
@@ -522,7 +594,7 @@ async function rasterizePdf(file, bytes, opts, onProgress) {
     try { await src.destroy(); } catch { /* ignorar */ }
   }
   const data = await out.save({ useObjectStreams: true });
-  return { blob: new Blob([data], { type: 'application/pdf' }), name: file.name, method: `${t('PDF como imagen')} ${cfg.dpi} dpi` };
+  return { blob: new Blob([data], { type: 'application/pdf' }), name: file.name, method: `${t(bw ? 'PDF en blanco y negro' : 'PDF como imagen')} ${cfg.dpi} dpi` };
 }
 
 // ============================================================ ZIP / OFFICE

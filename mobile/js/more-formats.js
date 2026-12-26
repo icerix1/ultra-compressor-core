@@ -33,6 +33,14 @@ function hasAlpha(bmp) {
 }
 
 /** Recomprime una imagen suelta. Devuelve {bytes, ext} o null si no se pudo o no conviene. */
+/** Corre fn sobre cada elemento, hasta n a la vez. */
+export async function pool(items, n, fn) {
+  let i = 0;
+  const run = async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, run));
+}
+const PAR = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1));
+
 async function shrinkImage(bytes, mime, step) {
   let bmp;
   try { bmp = await createImageBitmap(new Blob([bytes], { type: mime })); } catch { return null; }
@@ -56,12 +64,22 @@ export async function compressZipImages(file, opts, onProgress = () => {}) {
   catch { throw new Error(t('El archivo está dañado o protegido')); }
   const names = Object.keys(entries);
   const images = names.filter((n) => IMG_MIME[extOf(n)] && entries[n].length >= 6000);
+  const JUNK = /^(docProps\/thumbnail\.[a-z]+|Thumbnails\/.*)$/i;
+  const hasJunk = names.some((n) => JUNK.test(n));
   const build = async (repl, renames) => {
     const tree = {};
     const pairs = Object.entries(renames).map(([a, b]) => [a.split('/').pop(), b.split('/').pop()]);
     for (const n of names) {
+      if (JUNK.test(n)) continue; // miniatura de vista previa: no forma parte del documento
       let data = repl[n] ? repl[n].bytes : entries[n];
       let name = renames[n] || n;
+      if (hasJunk && (n === '_rels/.rels' || n === 'META-INF/manifest.xml')) {
+        // Se quita también la mención a la miniatura, para que el documento quede coherente
+        const txt = new TextDecoder().decode(data);
+        const neu = txt.replace(/<Relationship\b[^>]*Target="\/?docProps\/thumbnail\.[a-z]+"[^>]*\/>/gi, '')
+          .replace(/<manifest:file-entry\b[^>]*manifest:full-path="Thumbnails\/[^"]*"[^>]*\/>/gi, '');
+        if (neu !== txt) data = new TextEncoder().encode(neu);
+      }
       // Si una imagen cambió de nombre (PNG -> JPG), se corrigen las referencias en el documento
       if (pairs.length && !n.endsWith('/') && (TEXT_EXT.has(extOf(n)) || n === '[Content_Types].xml' || n === 'META-INF/manifest.xml')) {
         let txt = new TextDecoder().decode(data), changed = false;
@@ -82,10 +100,13 @@ export async function compressZipImages(file, opts, onProgress = () => {}) {
   for (let s = 0; s < steps.length; s++) {
     const repl = {}, renames = {}, used = new Set(names);
     let n = 0;
-    for (const name of images) {
-      const src = entries[name], ext = extOf(name);
-      const r = await shrinkImage(src, IMG_MIME[ext], steps[s]);
+    const done = {};
+    await pool(images, PAR, async (name) => { // varias imágenes a la vez
+      done[name] = await shrinkImage(entries[name], IMG_MIME[extOf(name)], steps[s]);
       onProgress((s + ++n / images.length) / steps.length);
+    });
+    for (const name of images) {
+      const src = entries[name], ext = extOf(name), r = done[name];
       if (!r || r.bytes.length >= src.length) continue;
       repl[name] = r;
       const same = r.ext === ext || (r.ext === 'jpg' && ext === 'jpeg');
@@ -162,12 +183,12 @@ export async function compressPdfImages(file, bytes, opts, onProgress = () => {}
     const masks = new Set();
     for (const [, o] of all) for (const k of ['SMask', 'Mask']) { const m = o.dict.get(N(k)); if (m && m.toString) masks.add(m.toString()); }
     let count = 0, i = 0;
-    for (const [ref, o] of all) {
+    await pool(all, PAR, async ([ref, o]) => { // varias imágenes a la vez
       onProgress((s + ++i / all.length) / steps.length);
       const d = o.dict;
-      if (masks.has(ref.toString()) || d.has(N('ImageMask')) || d.has(N('Decode')) || o.contents.length < 6000) continue;
+      if (masks.has(ref.toString()) || d.has(N('ImageMask')) || d.has(N('Decode')) || o.contents.length < 6000) return;
       const w = num(d, 'Width'), hh = num(d, 'Height'), bpc = num(d, 'BitsPerComponent');
-      if (!w || !hh || bpc !== 8) continue;
+      if (!w || !hh || bpc !== 8) return;
       // Filtros en cadena: se deshacen los de "envoltorio" hasta llegar al de la imagen
       let filter = ctx.lookup(d.get(N('Filter'))), body = o.contents;
       if (filter instanceof PDFArray) {
@@ -177,14 +198,14 @@ export async function compressPdfImages(file, bytes, opts, onProgress = () => {}
             const f = chain.shift();
             if (f === N('ASCII85Decode')) body = ascii85(body); else if (f === N('FlateDecode')) body = F.unzlibSync(body); else { chain.length = 0; }
           }
-        } catch { continue; }
-        if (chain.length !== 1) continue;
+        } catch { return; }
+        if (chain.length !== 1) return;
         filter = chain[0];
       }
       let cs = ctx.lookup(d.get(N('ColorSpace'))), comps = 0;
       if (cs === N('DeviceRGB')) comps = 3; else if (cs === N('DeviceGray')) comps = 1;
       else if (cs instanceof PDFArray && ctx.lookup(cs.get(0)) === N('ICCBased')) { const icc = ctx.lookup(cs.get(1)); comps = icc && icc.dict ? num(icc.dict, 'N') : 0; }
-      if (comps !== 1 && comps !== 3) continue; // CMYK, paleta, etc.: se dejan como están
+      if (comps !== 1 && comps !== 3) return; // CMYK, paleta, etc.: se dejan como están
       let src = null; // canvas con la imagen original
       try {
         if (filter === N('DCTDecode')) {
@@ -195,8 +216,8 @@ export async function compressPdfImages(file, bytes, opts, onProgress = () => {}
           let parms = ctx.lookup(d.get(N('DecodeParms')));
           if (parms instanceof PDFArray) parms = ctx.lookup(parms.get(0));
           const pred = parms instanceof PDFDict ? num(parms, 'Predictor') || 1 : 1;
-          if (pred >= 10) raw = unfilterPng(raw, w, hh, comps); else if (pred !== 1) continue;
-          if (raw.length < w * hh * comps) continue;
+          if (pred >= 10) raw = unfilterPng(raw, w, hh, comps); else if (pred !== 1) return;
+          if (raw.length < w * hh * comps) return;
           src = makeCanvas(w, hh);
           const g = src.getContext('2d'), img = g.createImageData(w, hh), px = img.data;
           for (let p = 0, q = 0, n = w * hh; p < n; p++, q += 4) {
@@ -204,17 +225,17 @@ export async function compressPdfImages(file, bytes, opts, onProgress = () => {}
             px[q + 3] = 255;
           }
           g.putImageData(img, 0, 0);
-        } else continue;
-      } catch { continue; }
+        } else return;
+      } catch { return; }
       const c = drawScaled(src, src.width, src.height, steps[s].max, true);
       const jpg = new Uint8Array(await (await canvasToBlob(c, 'image/jpeg', steps[s].q)).arrayBuffer());
-      if (jpg.length >= o.contents.length) continue;
+      if (jpg.length >= o.contents.length) return;
       d.set(N('Filter'), N('DCTDecode')); d.set(N('ColorSpace'), N('DeviceRGB')); d.set(N('BitsPerComponent'), PDFNumber.of(8));
       d.set(N('Width'), PDFNumber.of(c.width)); d.set(N('Height'), PDFNumber.of(c.height)); d.set(N('Length'), PDFNumber.of(jpg.length));
       d.delete(N('DecodeParms'));
       ctx.assign(ref, PDFRawStream.of(d, jpg));
       count++;
-    }
+    });
     const out = await doc.save({ useObjectStreams: true, addDefaultPage: false });
     if (!best || out.length < best.out.length) best = { out, count, step: steps[s] };
     if (!all.length || best.out.length <= file.size * TARGET) break;
@@ -386,4 +407,24 @@ export async function extractArchive(file) {
     try { out = await sevenZip('extract', [{ name: out[0].name, data: out[0].data }]); } catch { /* se entrega el .tar */ }
   }
   return out.map((f) => ({ name: f.name, blob: new Blob([f.data]) }));
+}
+
+// ============================================================ AVIF (más chico que WebP, mucho más lento)
+let avifWorker = null, avifSeq = 0;
+const avifWait = new Map();
+/** Codifica un canvas a AVIF. quality 0-100. Devuelve un Blob o null si el teléfono no puede. */
+export function encodeAvif(canvas, quality, speed) {
+  return new Promise((resolve) => {
+    try {
+      if (!avifWorker) {
+        avifWorker = new Worker(new URL('./worker-avif.js', import.meta.url), { type: 'module' });
+        avifWorker.onmessage = (e) => { const r = avifWait.get(e.data.id); avifWait.delete(e.data.id); if (r) r(e.data.ok ? new Blob([e.data.data], { type: 'image/avif' }) : null); };
+        avifWorker.onerror = () => { for (const r of avifWait.values()) r(null); avifWait.clear(); avifWorker = null; };
+      }
+      const img = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+      const data = new Uint8Array(img.data.buffer), id = ++avifSeq;
+      avifWait.set(id, resolve);
+      avifWorker.postMessage({ id, data, width: canvas.width, height: canvas.height, quality, speed }, [data.buffer]);
+    } catch { resolve(null); }
+  });
 }

@@ -10,3 +10,4 @@
 | mediabunny.min.mjs | mediabunny | 1.66.8 | MPL-2.0 |
 | 7zz.es6.js, 7zz.wasm | 7z-wasm (7-Zip) | 1.2.0 | LGPL-2.1 + restricción unRAR (ver licencia de 7-Zip) |
 | utif.js | utif2 | 4.1.0 | MIT |
+| avif_enc.js, avif_enc.wasm | @jsquash/avif (libavif) | 2.1.1 | Apache-2.0 |

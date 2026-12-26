@@ -1,5 +1,18 @@
 // Idiomas: los textos se escriben en español y se traducen con esta tabla (igual que la app de escritorio)
 const EN = {
+  'AVIF (pesa menos, tarda mucho más)': 'AVIF (smaller, much slower)',
+  'PDF escaneado: pasar a blanco y negro': 'Scanned PDF: convert to black and white',
+  'PDF en blanco y negro': 'Black-and-white PDF',
+  'Saltear lo que ya viene comprimido (WhatsApp y parecidos)': 'Skip what is already compressed (WhatsApp and similar)',
+  'Video con el motor de Android (experimental, más rápido)': 'Video with the Android engine (experimental, faster)',
+  'Ya viene comprimido: se salteó': 'Already compressed: skipped',
+  'motor de Android': 'Android engine',
+  'Fotos parecidas...': 'Similar photos...',
+  'Fotos parecidas': 'Similar photos',
+  'No se encontraron fotos parecidas': 'No similar photos found',
+  'parecidas': 'similar',
+  'foto(s)': 'photo(s)',
+  'Mirá cada grupo antes de quitar: están marcadas las que sobrarían. De cada grupo siempre queda al menos una.': 'Check each group before removing: the extra ones are ticked. At least one of each group is always kept.',
   'Modo rápido (fotos: un solo formato; quedan un poco más pesadas)': 'Fast mode (photos: a single format; slightly larger files)',
   'Fotos con movimiento: quitar el video': 'Motion photos: remove the video', 'Modo voz (reuniones, notas de voz)': 'Voice mode (meetings, voice notes)', 'Voz (mono)': 'Voice (mono)',
   'No es una foto con movimiento': 'Not a motion photo', 'Foto con movimiento: se quitó el video': 'Motion photo: video removed', 'Ya está comprimido': 'Already compressed',

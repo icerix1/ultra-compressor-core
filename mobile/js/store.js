@@ -2,6 +2,8 @@
 const PREF_KEY = 'ultra.prefs.v2';
 const DEFAULTS = {
   lang: 'es',
+  skipDone: true,              // saltear lo que ya viene comprimido (WhatsApp, etc.)
+  nativeVideo: false,          // video con el motor de Android (experimental)
   fast: false,                 // modo rápido: en fotos prueba un solo formato
   level: 'balanced',           // high | balanced | max
   imgFormat: 'auto',           // auto | jpeg | png | webp

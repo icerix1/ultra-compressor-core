@@ -3,8 +3,8 @@
 import { h, tb, lf, menu, fmtSize, fmtTime, kindOf, kindGroup, GROUP_NAME, saveBlob, saveResults, nativeWrite, ask, shareBlob, canShareFiles, pickFiles, toast, native } from './util.js';
 import { prefs, savePrefs, recentsAdd } from './store.js';
 import { t } from './i18n.js';
-import { duplicatesDialog, heaviestDialog, trashDialog } from './ui-clean.js';
-import { compressFile, zipMany, estimateSize } from './compress.js';
+import { duplicatesDialog, heaviestDialog, trashDialog, similarDialog } from './ui-clean.js';
+import { compressFile, zipMany, estimateSize, likelyNoGain, nativeVideo } from './compress.js';
 import { compareDialog, trimDialog, canScan, scanDevice, loadDeviceFile, mediaRequest, devItem, trashList, rememberNoGain, filterDialog, secondsFor, learnSpeed, fmtDuration } from './ui-extra.js';
 
 let root = null;
@@ -41,10 +41,10 @@ function stateText(q) {
 
 // Opciones por tipo: mismos textos que la app de escritorio
 const OPTIONS = {
-  image: ['Imagen:', 'imgFormat', [['auto', 'Compresión IA (Mejor)'], ['jpeg', 'Convertir + comprimir a JPG (JPEG)'], ['png', 'Convertir + comprimir a PNG'], ['webp', 'Convertir + comprimir a WEBP'], ['strip', 'Solo borrar datos ocultos (ubicación, cámara)'], ['still', 'Fotos con movimiento: quitar el video']]],
+  image: ['Imagen:', 'imgFormat', [['auto', 'Compresión IA (Mejor)'], ['jpeg', 'Convertir + comprimir a JPG (JPEG)'], ['png', 'Convertir + comprimir a PNG'], ['webp', 'Convertir + comprimir a WEBP'], ['avif', 'AVIF (pesa menos, tarda mucho más)'], ['strip', 'Solo borrar datos ocultos (ubicación, cámara)'], ['still', 'Fotos con movimiento: quitar el video']]],
   video: ['Video:', 'videoAction', [['ai_best', 'Compresión IA (Mejor)'], ['keep_codec', 'Compresión (Compatibilidad 100%)'], ['mp4_solo', 'Cambiar formato a MP4'], ['mkv_solo', 'Cambiar formato a MKV'], ['audio_only', 'Extraer solo el audio'], ['gif', 'Convertir a GIF (hasta 12 s)']]],
   audio: ['Audio:', 'audioFormat', [['auto', 'Compresión IA (Mejor)'], ['aac', 'Convertir + comprimir a M4A (AAC)'], ['opus', 'Convertir + comprimir a OPUS'], ['voice', 'Modo voz (reuniones, notas de voz)']]],
-  doc: ['Documento:', 'docMode', [['auto', 'Compresión IA (Mejor)'], ['raster', 'PDF: compresión máxima (páginas como imagen)'], ['ultra', 'Forzar salida ULTRA (.ultra)']]],
+  doc: ['Documento:', 'docMode', [['auto', 'Compresión IA (Mejor)'], ['raster', 'PDF: compresión máxima (páginas como imagen)'], ['bw', 'PDF escaneado: pasar a blanco y negro'], ['ultra', 'Forzar salida ULTRA (.ultra)']]],
 };
 const LEVELS = ['Nivel:', 'level', [['high', 'Alta calidad'], ['balanced', 'Equilibrado'], ['max', 'Máxima compresión']]];
 
@@ -58,7 +58,7 @@ function radioGroup([title, key, options]) {
 const currentOpts = () => ({
   fast: !!prefs.fast,
   level: prefs.level, imgFormat: prefs.imgFormat, imgMax: 0, videoAction: prefs.videoAction, videoMax: 0, audioFormat: prefs.audioFormat,
-  pdfMode: prefs.docMode === 'raster' ? 'raster' : 'lossless', forceUltra: prefs.docMode === 'ultra', otherMode: 'zip',
+  pdfMode: ['raster', 'bw'].includes(prefs.docMode) ? prefs.docMode : 'lossless', forceUltra: prefs.docMode === 'ultra', otherMode: 'zip',
 });
 
 /** Antes de empezar: ahorro y tiempo estimados de lo pendiente. Durante la compresión: cuánto falta. */
@@ -68,7 +68,9 @@ function estimateText() {
   for (const q of queue) {
     if (q.state === 'run') { secs += secondsFor(q.kind, q.file.size) * (1 - q.progress); continue; }
     if (q.state !== 'wait') continue;
-    orig += q.file.size; out += Math.min(q.file.size, estimateSize(q.file, q.kind, opts)); secs += secondsFor(q.kind, q.file.size);
+    orig += q.file.size;
+    if (prefs.skipDone !== false && likelyNoGain(q.file, q.kind, { ...opts, trim: q.trim })) { out += q.file.size; continue; }
+    out += Math.min(q.file.size, estimateSize(q.file, q.kind, opts)); secs += secondsFor(q.kind, q.file.size);
   }
   if (running) return secs > 0 ? `${t('Falta aproximadamente')} ${fmtDuration(secs)}` : '';
   if (!orig) return '';
@@ -94,6 +96,12 @@ function optionsFrame() {
     groups.includes('image') ? h('label', { class: 'radio' },
       h('input', { type: 'checkbox', id: 'optFast', checked: !!prefs.fast, disabled: running, onchange: (e) => { prefs.fast = e.target.checked; savePrefs(); } }),
       t('Modo rápido (fotos: un solo formato; quedan un poco más pesadas)')) : null,
+    groups.some((g) => ['image', 'video', 'audio'].includes(g)) ? h('label', { class: 'radio' },
+      h('input', { type: 'checkbox', id: 'optSkip', checked: prefs.skipDone !== false, disabled: running, onchange: (e) => { prefs.skipDone = e.target.checked; savePrefs(); updateEstimate(); } }),
+      t('Saltear lo que ya viene comprimido (WhatsApp y parecidos)')) : null,
+    groups.includes('video') && native && native.transcode ? h('label', { class: 'radio' },
+      h('input', { type: 'checkbox', id: 'optNative', checked: !!prefs.nativeVideo, disabled: running, onchange: (e) => { prefs.nativeVideo = e.target.checked; savePrefs(); } }),
+      t('Video con el motor de Android (experimental, más rápido)')) : null,
     one && one.state === 'err' && h('div', { class: 'info', style: 'margin-top:6px' }, `${t('Error')}: ${one.error}`),
     canTrim && h('div', { class: 'row', style: 'margin-top:6px' },
       tb(t('Recortar video...'), async () => {
@@ -156,6 +164,7 @@ export function render(el) {
         null,
         [t('Los más pesados...'), () => { if (!running) heaviestDialog(addScanned); }],
         [t('Buscar duplicados...'), () => { if (!running) duplicatesDialog(() => render(root)); }],
+        [t('Fotos parecidas...'), () => { if (!running) similarDialog(() => render(root)); }],
       ]),
       tb(`${t('Papelera')} (${trashList().length})`, () => trashDialog(() => render(root)), { id: 'btnTrash' })) : null,
     h('div', { class: 'tablebox' },
@@ -284,6 +293,19 @@ async function start() {
     return n > 0;
   };
   const saveDev = (q, r) => nativeWrite(r.blob, r.name, false, { gallery: true, taken: q.file.lastModified });
+  // Lo que ya viene comprimido se saltea sin leerlo
+  if (prefs.skipDone !== false) {
+    for (const q of queue) {
+      if (q.state !== 'wait' || !likelyNoGain(q.file, q.kind, { ...opts, trim: q.trim })) continue;
+      q.state = 'kept'; q.outSize = q.file.size; q.result = { kept: true, name: q.file.name, method: t('Ya viene comprimido: se salteó') };
+      if (q.file.dev) rememberNoGain(q.file);
+    }
+  }
+  // Primero lo que más espacio libera: si cortás a la mitad, ya recuperaste lo más importante
+  const gain = (q) => (q.state === 'wait' ? q.file.size - Math.min(q.file.size, estimateSize(q.file, q.kind, opts)) : -1);
+  const gains = new Map(queue.map((q) => [q, gain(q)]));
+  queue.sort((a, b) => (a.state === 'wait') === (b.state === 'wait') ? gains.get(b) - gains.get(a) : a.state === 'wait' ? 1 : -1);
+  render(root);
   // Las fotos se procesan varias a la vez (usan todos los núcleos); videos y documentos pesados, de a uno
   const cores = navigator.hardwareConcurrency || 4;
   const POOL = cores >= 6 ? 3 : cores >= 4 ? 2 : 1;
@@ -292,12 +314,17 @@ async function start() {
     let last = 0;
     const t0 = performance.now();
     try {
-      const file = q.file.dev ? await loadDeviceFile(q.file) : q.file;
-      const r = await compressFile(file, { ...opts, trim: q.trim }, (p) => {
+      const prog = (p) => {
         q.progress = Math.max(0, Math.min(1, p));
         const now = performance.now();
         if (now - last > 200) { last = now; refreshRow(q); note(q); }
-      });
+      };
+      let r = null;
+      if (q.kind === 'video' && prefs.nativeVideo) r = await nativeVideo(q.file, { ...opts, trim: q.trim }, prog);
+      if (!r) {
+        const file = q.file.dev ? await loadDeviceFile(q.file) : q.file;
+        r = await compressFile(file, { ...opts, trim: q.trim }, prog);
+      }
       q.result = r;
       q.outSize = r.kept ? q.file.size : r.blob.size;
       q.state = r.kept ? 'kept' : 'ok';
