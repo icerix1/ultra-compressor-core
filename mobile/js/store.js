@@ -2,6 +2,7 @@
 const PREF_KEY = 'ultra.prefs.v2';
 const DEFAULTS = {
   lang: 'es',
+  fast: false,                 // modo rápido: en fotos prueba un solo formato
   level: 'balanced',           // high | balanced | max
   imgFormat: 'auto',           // auto | jpeg | png | webp
   videoAction: 'ai_best',      // ai_best | keep_codec | mp4_solo | mkv_solo

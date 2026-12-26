@@ -168,15 +168,19 @@ export async function compressImage(file, opts) {
 
   let fmt = opts.imgFormat || 'auto';
   if (fmt === 'same') fmt = srcFmt || 'auto';
-  if (fmt === 'jpeg') await tryJpeg();
-  else if (fmt === 'webp') { await tryWebp(); if (feat.graphic) await tryWebpLossless(); }
-  else if (fmt === 'png') await tryPng();
+  // Las pruebas de formato corren a la vez (cada codificación usa su propio hilo del teléfono)
+  const jobs = [];
+  if (fmt === 'jpeg') jobs.push(tryJpeg());
+  else if (fmt === 'webp') { jobs.push(tryWebp()); if (feat.graphic && !opts.fast) jobs.push(tryWebpLossless()); }
+  else if (fmt === 'png') jobs.push(tryPng());
+  else if (opts.fast) jobs.push(tryWebp()); // modo rápido: un solo formato
   else {
     // Automático: probar varias técnicas y quedarse con la más chica
-    await tryWebp();
-    if (!feat.alpha) await tryJpeg();
-    if (feat.graphic) { await tryWebpLossless(); await tryPng(); }
+    jobs.push(tryWebp());
+    if (!feat.alpha) jobs.push(tryJpeg());
+    if (feat.graphic) jobs.push(tryWebpLossless(), tryPng());
   }
+  await Promise.all(jobs);
   if (!cands.length) await tryJpeg();
   if (!cands.length) throw new Error(t('No se pudo codificar la imagen'));
   try { src.close && src.close(); } catch { /* ignorar */ }
@@ -344,18 +348,50 @@ export async function compressVideo(file, opts, onProgress = () => {}) {
   // Con recorte se compara contra lo que pesaba ese tramo del original
   const part = trim && info.dur > 0 ? Math.min(1, (trim.end - trim.start) / info.dur) : 1;
   const expected = file.size * part;
-  let best = null;
-  for (const at of attempts) {
+  const plan = (at) => {
     const scale = Math.min(1, at.cap / shortSide);
     const even = (v) => Math.max(2, Math.round((v * scale) / 2) * 2);
     const outW = even(info.w), outH = even(info.h);
     const ideal = outW * outH * info.fps * bpp * eff;
     const bitrate = Math.round(Math.max(80e3, Math.min(ideal, srcVideo * at.factor))); // siempre por debajo del original
-    const r = await runConversion(M, file, makeFormat, {
-      video: { codec, width: outW, height: outH, fit: 'contain', bitrate, forceTranscode: true },
-      audio,
-      ...cut,
-    }, onProgress);
+    return { outW, outH, bitrate };
+  };
+  // Se pide el codificador por hardware (el chip de video del teléfono); si no acepta, el que haya
+  let hw = true;
+  const encode = async (p, extra, progress) => {
+    const run = (accel) => runConversion(M, file, makeFormat, {
+      video: { codec, width: p.outW, height: p.outH, fit: 'contain', bitrate: p.bitrate, forceTranscode: true, ...(accel ? { hardwareAcceleration: 'prefer-hardware' } : {}) },
+      ...extra,
+    }, progress);
+    if (hw) {
+      try { const r = await run(true); if (r) return r; } catch { /* probar sin pedirlo */ }
+      hw = false;
+    }
+    return run(false);
+  };
+
+  // Antes de comprimir todo el video se comprimen unos segundos de muestra para ver cuánto rinde este
+  // teléfono con cada ajuste. Así se acierta de entrada en vez de recomprimir el video entero varias veces.
+  const from = trim ? trim.start : 0, span = (trim ? trim.end - trim.start : info.dur) || 0;
+  let startAt = 0;
+  if (span > 24) {
+    const SAMPLE = 4, s0 = from + span * 0.4;
+    const audioBps = audio.bitrate ? audio.bitrate : srcAudio;
+    let bestPred = Infinity;
+    for (let i = 0; i < attempts.length; i++) {
+      let r = null;
+      try { r = await encode(plan(attempts[i]), { audio: { discard: true }, trim: { start: s0, end: s0 + SAMPLE } }, () => {}); } catch { r = null; }
+      if (!r) break;
+      const pred = ((r.buffer.byteLength * 8) / SAMPLE + audioBps) * span / 8;
+      if (pred < bestPred) { bestPred = pred; startAt = i; }
+      onProgress(0.01 * (i + 1));
+      if (pred <= expected * 0.85) break; // con margen, por si la muestra era más fácil que el resto
+    }
+  }
+  let best = null;
+  for (const at of attempts.slice(startAt)) {
+    const { outW, outH, bitrate } = plan(at);
+    const r = await encode({ outW, outH, bitrate }, { audio, ...cut }, onProgress);
     if (!r) { if (best) break; throw new Error(t('Este teléfono no puede convertir ese video')); }
     const size = r.buffer.byteLength;
     if (!best || size < best.size) best = { r, size, method: `${label} ${outW}×${outH} · ${Math.round(bitrate / 1000)} kbps` };

@@ -1,5 +1,6 @@
 // Idiomas: los textos se escriben en español y se traducen con esta tabla (igual que la app de escritorio)
 const EN = {
+  'Modo rápido (fotos: un solo formato; quedan un poco más pesadas)': 'Fast mode (photos: a single format; slightly larger files)',
   'Fotos con movimiento: quitar el video': 'Motion photos: remove the video', 'Modo voz (reuniones, notas de voz)': 'Voice mode (meetings, voice notes)', 'Voz (mono)': 'Voice (mono)',
   'No es una foto con movimiento': 'Not a motion photo', 'Foto con movimiento: se quitó el video': 'Motion photo: video removed', 'Ya está comprimido': 'Already compressed',
   'Imágenes internas recomprimidas': 'Embedded images recompressed', 'Imágenes del PDF recomprimidas': 'PDF images recompressed', 'texto intacto': 'text untouched', 'cuadros': 'frames',

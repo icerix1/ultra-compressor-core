@@ -56,6 +56,7 @@ function radioGroup([title, key, options]) {
 }
 
 const currentOpts = () => ({
+  fast: !!prefs.fast,
   level: prefs.level, imgFormat: prefs.imgFormat, imgMax: 0, videoAction: prefs.videoAction, videoMax: 0, audioFormat: prefs.audioFormat,
   pdfMode: prefs.docMode === 'raster' ? 'raster' : 'lossless', forceUltra: prefs.docMode === 'ultra', otherMode: 'zip',
 });
@@ -90,6 +91,9 @@ function optionsFrame() {
     h('div', { class: 'info' }, fileLine),
     groups.map((g) => radioGroup(OPTIONS[g])),
     groups.length ? radioGroup(LEVELS) : null,
+    groups.includes('image') ? h('label', { class: 'radio' },
+      h('input', { type: 'checkbox', id: 'optFast', checked: !!prefs.fast, disabled: running, onchange: (e) => { prefs.fast = e.target.checked; savePrefs(); } }),
+      t('Modo rápido (fotos: un solo formato; quedan un poco más pesadas)')) : null,
     one && one.state === 'err' && h('div', { class: 'info', style: 'margin-top:6px' }, `${t('Error')}: ${one.error}`),
     canTrim && h('div', { class: 'row', style: 'margin-top:6px' },
       tb(t('Recortar video...'), async () => {
@@ -114,8 +118,8 @@ function rowEl(q) {
 function overall() {
   if (!queue.length) return 0;
   const done = queue.filter((q) => q.state !== 'wait' && q.state !== 'run').length;
-  const cur = queue.find((q) => q.state === 'run');
-  return (done + (cur ? cur.progress : 0)) / queue.length;
+  const cur = queue.reduce((s, q) => s + (q.state === 'run' ? q.progress : 0), 0); // puede haber varios a la vez
+  return (done + cur) / queue.length;
 }
 
 export function render(el) {
@@ -280,11 +284,11 @@ async function start() {
     return n > 0;
   };
   const saveDev = (q, r) => nativeWrite(r.blob, r.name, false, { gallery: true, taken: q.file.lastModified });
-  for (const q of queue) {
-    if (cancel) break;
-    if (q.state !== 'wait') continue;
-    n++;
-    q.state = 'run'; q.progress = 0; refreshRow(q); note(q, true);
+  // Las fotos se procesan varias a la vez (usan todos los núcleos); videos y documentos pesados, de a uno
+  const cores = navigator.hardwareConcurrency || 4;
+  const POOL = cores >= 6 ? 3 : cores >= 4 ? 2 : 1;
+  const active = new Set();
+  const processOne = async (q, share) => {
     let last = 0;
     const t0 = performance.now();
     try {
@@ -297,7 +301,7 @@ async function start() {
       q.result = r;
       q.outSize = r.kept ? q.file.size : r.blob.size;
       q.state = r.kept ? 'kept' : 'ok';
-      learnSpeed(q.kind, q.file.size, (performance.now() - t0) / 1000);
+      learnSpeed(q.kind, q.file.size, (performance.now() - t0) / 1000 / share);
       if (q.file.dev) {
         if (r.kept) {
           rememberNoGain(q.file);
@@ -318,7 +322,22 @@ async function start() {
       q.error = (e && e.message) || String(e);
     }
     refreshRow(q);
+  };
+  for (const q of queue) {
+    if (cancel) break;
+    if (q.state !== 'wait') continue;
+    const light = q.kind === 'image' && !/\.tiff?$/i.test(q.file.name);
+    if (light) { while (active.size >= POOL) await Promise.race(active); }
+    else await Promise.all(active);
+    if (cancel) break;
+    n++;
+    q.state = 'run'; q.progress = 0; refreshRow(q); note(q, true);
+    const job = processOne(q, light ? Math.min(POOL, active.size + 1) : 1);
+    active.add(job);
+    job.finally(() => active.delete(job));
+    if (!light) await job;
   }
+  await Promise.all(active);
   try { lock && lock.release(); } catch { /* ignorar */ }
   try { native?.keepAwake(false); } catch { /* ignorar */ }
   running = false;

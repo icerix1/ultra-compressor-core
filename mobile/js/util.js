@@ -115,7 +115,7 @@ const blobToBase64 = (blob) => new Promise((res, rej) => {
 export async function nativeWrite(blob, name, share, opts = {}) {
   const id = opts.gallery ? native.beginGallery(name, opts.taken || 0) : native.begin(name, blob.type || '');
   if (id < 0) return -1;
-  const CHUNK = 3 * 256 * 1024; // múltiplo de 3: los bloques base64 se pueden concatenar
+  const CHUNK = 3 * 1024 * 1024; // múltiplo de 3: los bloques base64 se pueden concatenar. Bloques grandes = menos idas y vueltas
   try {
     for (let off = 0; off < blob.size; off += CHUNK) {
       if (!native.append(id, await blobToBase64(blob.slice(off, off + CHUNK)))) return -1;
